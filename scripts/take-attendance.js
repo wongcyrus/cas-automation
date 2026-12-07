@@ -480,11 +480,14 @@ async function processLessonPopup(popupPage, moduleCode, lessonLabel, targetStud
     }
 
     for (const { row, student } of matchedToTick) {
-      const modPct = student.moduleRatio !== undefined ? `${(student.moduleRatio * 100).toFixed(1)}%` : 'N/A';
+      const pctStr =
+        args.scope === 'overall' || student.moduleRatio === undefined
+          ? `overall=${student.weightedAvg !== null ? (student.weightedAvg * 100).toFixed(1) + '%' : 'N/A'}`
+          : `${moduleCode}=${(student.moduleRatio * 100).toFixed(1)}%`;
       if (!args.apply) {
-        logger.log(`  [DRY-RUN] Would tick ${student.studentNo} (${student.name}, ${moduleCode}=${modPct}) -> #${row.cbId}`);
+        logger.log(`  [DRY-RUN] Would tick ${student.studentNo} (${student.name}, ${student.className}, ${pctStr}) -> #${row.cbId}`);
       } else {
-        logger.log(`  Ticking ${student.studentNo} (${student.name}, ${moduleCode}=${modPct}) -> #${row.cbId}`);
+        logger.log(`  Ticking ${student.studentNo} (${student.name}, ${student.className}, ${pctStr}) -> #${row.cbId}`);
         await popupPage.locator(`#${row.cbId}`).check();
         await popupPage.waitForTimeout(150);
       }
@@ -500,6 +503,13 @@ async function processLessonPopup(popupPage, moduleCode, lessonLabel, targetStud
       }
     }
 
+    const matchedStudentsSummary = new Map();
+    for (const { row, student } of [...matchedToTick, ...matchedToUncheckLate]) {
+      if (!matchedStudentsSummary.has(student.studentNo)) {
+        matchedStudentsSummary.set(student.studentNo, student);
+      }
+    }
+
     if (!args.apply) {
       return {
         ticked: 0,
@@ -507,6 +517,7 @@ async function processLessonPopup(popupPage, moduleCode, lessonLabel, targetStud
         uncheckedLate: 0,
         wouldUncheckLate: matchedToUncheckLate.length,
         alreadyChecked: alreadyCheckedCount,
+        matchedStudents: Array.from(matchedStudentsSummary.values()),
         saved: false,
       };
     }
@@ -523,6 +534,7 @@ async function processLessonPopup(popupPage, moduleCode, lessonLabel, targetStud
       uncheckedLate: matchedToUncheckLate.length,
       wouldUncheckLate: matchedToUncheckLate.length,
       alreadyChecked: alreadyCheckedCount,
+      matchedStudents: Array.from(matchedStudentsSummary.values()),
       saved: true,
     };
   } finally {
@@ -659,6 +671,7 @@ async function main() {
     let totalWouldTick = 0;
     let totalUncheckedLate = 0;
     let totalWouldUncheckLate = 0;
+    const allMatchedStudents = new Map();
 
     for (const mod of targetModules) {
       logger.log(`\n============================================================`);
@@ -746,12 +759,28 @@ async function main() {
           totalWouldTick += res.wouldTick || 0;
           totalUncheckedLate += res.uncheckedLate || 0;
           totalWouldUncheckLate += res.wouldUncheckLate || 0;
+          if (Array.isArray(res.matchedStudents)) {
+            for (const st of res.matchedStudents) {
+              if (!allMatchedStudents.has(st.studentNo)) {
+                allMatchedStudents.set(st.studentNo, st);
+              }
+            }
+          }
           if (res.saved) totalSaved++;
         } finally {
           await popupPage.close().catch(() => {});
         }
 
         await waitForPageReady(page, 600);
+      }
+    }
+
+    if (allMatchedStudents.size > 0) {
+      logger.log(`\nMatched <${thresholdPct}% students from exported reports (${allMatchedStudents.size} unique):`);
+      for (const st of Array.from(allMatchedStudents.values()).sort((a, b) => a.studentNo.localeCompare(b.studentNo))) {
+        const overallPct = st.weightedAvg !== null ? `${(st.weightedAvg * 100).toFixed(1)}%` : 'N/A';
+        const modPct = st.moduleRatio !== undefined ? `, module=${(st.moduleRatio * 100).toFixed(1)}%` : '';
+        logger.log(`  - ${st.studentNo} | ${st.name} (${st.className}) | overall=${overallPct}${modPct}`);
       }
     }
 
