@@ -31,6 +31,7 @@ function parseCliArgs(argv) {
     uncheckLate: null,
     dateFrom: null,
     dateTo: null,
+    activity: null,
     skipFutureLessons: null,
     apply: null, // Safety: dry-run by default unless --apply (or config.apply=true) is set
     limitLessons: null,
@@ -103,6 +104,9 @@ function parseCliArgs(argv) {
     } else if ((token === '--to' || token === '--date-to') && next) {
       i++;
       args.dateTo = next.trim();
+    } else if (token === '--activity' && next) {
+      i++;
+      args.activity = next.trim();
     } else if (token === '--uncheck-late') {
       args.uncheckLate = true;
     } else if (token === '--keep-late') {
@@ -156,6 +160,7 @@ Options:
   -i, --input <dir>         Exported attendance Excel folder (default: ./exports/attendance-report)
       --from <YYYY-MM-DD>   Only process lessons on/after this date (also accepts "today")
       --to <YYYY-MM-DD>     Only process lessons on/before this date (also accepts "today")
+      --activity <text>     Only process lessons whose activity name contains <text> (case-insensitive)
       --uncheck-late        Also uncheck the Late checkbox for matched students (or all in select-all)
       --keep-late           Do not uncheck Late checkboxes (overrides config)
       --include-future      Include future-dated lessons (default skips lessons after today)
@@ -924,8 +929,15 @@ async function selectModuleAndShowAll(page, mod, logger, targetLesson = null) {
       const masks = Array.from(document.querySelectorAll('.loadmask'));
       const masked = masks.some((m) => m.offsetParent !== null && getComputedStyle(m).display !== 'none');
       if (masked) return false;
-      const labels = Array.from(document.querySelectorAll('#ctl00_ContentHolder_Test a[id$="_Label16"]'));
-      return labels.some((el) => (el.textContent || '').toUpperCase().includes(code.toUpperCase()));
+      const tbl = document.querySelector('#ctl00_ContentHolder_Test');
+      if (!tbl) return false;
+      const labels = Array.from(tbl.querySelectorAll('a[id$="_Label16"]'));
+      if (labels.some((el) => (el.textContent || '').toUpperCase().includes(code.toUpperCase()))) {
+        return true;
+      }
+      // Handle modules with "Recent Activities (0)" before clicking "Show all"
+      const bodyText = (document.body.innerText || '').toUpperCase();
+      return bodyText.includes(`${code.toUpperCase()} - `) && bodyText.includes('RECENT ACTIVITIES (0)');
     },
     mod.code,
     `lesson table for ${mod.code}`,
@@ -1328,9 +1340,12 @@ async function main() {
           .filter(Boolean);
       });
 
+      const activityFilter = (args.activity || '').trim().toLowerCase();
       const filteredLessons = lessonLinks.filter((l) => {
         const ymd = parseCasLessonDate(l.label, config.academicYear);
-        return isLessonInDateRange(ymd, dateFrom, dateTo, skipFutureLessons);
+        if (!isLessonInDateRange(ymd, dateFrom, dateTo, skipFutureLessons)) return false;
+        if (activityFilter && !(l.activity || '').toLowerCase().includes(activityFilter)) return false;
+        return true;
       });
 
       if (args.listLessons) {
