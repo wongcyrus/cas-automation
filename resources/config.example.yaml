@@ -1,0 +1,59 @@
+# ==============================================================================
+# VTC CAS Automation — Main Configuration (Reports & Analysis)
+# ==============================================================================
+# Edit this file to set your defaults. All settings can also be overridden via
+# CLI flags (run any script with --help to see available flags).
+
+# CAS portal base URL and local Chrome remote-debugging port (used by Setup-Login.bat)
+casUrl: "https://cas.vtc.edu.hk/"
+cdpPort: 19222
+loginTimeoutMs: 300000  # 5 minutes to complete manual login if Chrome isn't already open
+
+# Academic Year value in CAS dropdown (e.g. "2026" = 2026/2027)
+academicYear: "2026"
+
+# Semesters to export: any combination of "S1", "S2", "S3", or "ALL"
+semesters:
+  - "S1"
+
+# Campuses, courses, and study years to export.
+# Tip: You never need numeric campus codes like "06003".
+#   campus:
+#     - Alias: "HKIIT", "IVE (LWL)", "IVE (TY)", "IVE (ST)", "IVE (TM)", "IVE (CW)", etc.
+#     - Partial/full name: "Hong Kong Institute of Information Technology" or "Lee Wai Lee"
+#     - "AUTO": Automatically scans campuses to find each course
+#     - "ALL": Exports across all campuses available to your account
+#   courses: List of course codes (e.g. "IT114115"), name prefixes, or ["ALL"]
+#   years:   List of CAS Year dropdown values (e.g. "0" for Year 0), or ["ALL"]
+targets:
+  - campus: "HKIIT"
+    courses:
+      - "IT114115"
+      - "IT314115"
+    years:
+      - "0"
+
+# Output folder & naming rules
+outputDir: "./exports"
+groupBySubfolders: true        # Save into <Campus>/<Course>/<Semester>/ subfolders
+includeCampusInFolder: true    # Include readable campus name (e.g. HKIIT_Lee_Wai_Lee)
+includeCourseInFilename: true  # Prefix filenames with course code (e.g. IT114115_S1_1A.xlsx)
+
+# Settings for scripts/export-attendance-report.js (R2: Report on Class - Class Tutor)
+attendanceReport:
+  reportMenuText: "Report on Class"
+  roleColumnIndex: 0                            # 0 = first "View" link in the R2 row (Class Tutor)
+  outputSubdir: "attendance-report"
+  percentageMode: "Attendance Percentage"       # Dropdown option under "Show attendance in: Percentage"
+  hideExemptedModules: true
+  includeDeregistered: true                     # Show -> De-registered Student(s)
+  includeSuspended: true                        # Show -> Suspended / Deferred Student(s)
+  includeCurrentPossibleMax: false              # Show -> Current Possible Maximum Attendance
+  showAttendanceWarning: false                  # Show attendance warning checkbox
+
+# Settings for scripts/analyze-attendance-report.js (Post-export Year 1/2/3+ Excel analysis)
+analysis:
+  inputSubdir: "attendance-report"              # Reads exported class Excels from exports/<inputSubdir>
+  outputSubdir: "attendance-analysis"           # Writes analysis workbooks to exports/<outputSubdir>
+  thresholdPct: 70                              # Low-attendance warning threshold (%)
+  upperBandPct: 80                              # Green "good attendance" band threshold (%)

@@ -1,0 +1,25 @@
+# Dependencies
+node_modules/
+
+# Personal local configurations (tracked templates live in resources/*.example.yaml)
+config.yaml
+config.yml
+config.json
+take-attendance.config.yaml
+take-attendance.config.yml
+take-attendance.config.json
+
+# Persistent browser profile (cookies / saved passwords)
+.chrome-profile/
+
+# Exported report & analysis files (student PII)
+exports/
+*.xlsx
+
+# Logs & error screenshots
+*.log
+error*.png
+
+# Environment files
+.env
+.env.*

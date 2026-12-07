@@ -1,0 +1,24 @@
+{
+  "name": "cas-automation",
+  "version": "2.1.0",
+  "private": true,
+  "description": "VTC CAS automation suite (starting with Class Tutor Attendance Report across multiple campuses, courses, and S1-S3)",
+  "scripts": {
+    "setup-login": "node scripts/setup-login.js",
+    "attendance": "node scripts/export-attendance-report.js",
+    "attendance:s1": "node scripts/export-attendance-report.js --semester S1",
+    "attendance:s2": "node scripts/export-attendance-report.js --semester S2",
+    "attendance:s3": "node scripts/export-attendance-report.js --semester S3",
+    "attendance:all": "node scripts/export-attendance-report.js --semester ALL",
+    "attendance:list": "node scripts/export-attendance-report.js --list",
+    "analyze": "node scripts/analyze-attendance-report.js",
+    "attendance:full": "node scripts/export-attendance-report.js && node scripts/analyze-attendance-report.js",
+    "take-attendance": "node scripts/take-attendance.js",
+    "take-attendance:apply": "node scripts/take-attendance.js --apply"
+  },
+  "dependencies": {
+    "exceljs": "^4.4.0",
+    "js-yaml": "^5.5.1",
+    "playwright-core": "^1.52.0"
+  }
+}

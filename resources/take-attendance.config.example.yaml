@@ -1,0 +1,46 @@
+# ==============================================================================
+# VTC CAS Automation — Take Attendance Configuration
+# ==============================================================================
+# Used by scripts/take-attendance.js (and Run-Take-Attendance.bat).
+# You can pass --config <other-file.yaml> to use a different config, or override
+# any field below with CLI flags (run with --help for details).
+
+# CAS page & exported attendance Excel source folder (under outputDir from config.yaml)
+summaryPath: "summary.aspx"
+inputSubdir: "attendance-report"
+
+# Which modules to process from summary.aspx -> "Show all":
+#   - List specific module codes (e.g. ["ITE4116M", "ITP4124"])
+#   - Or ["ALL"] to process all modules (excluding "Other Modules")
+modules:
+  - "ITE4116M"
+
+# Attendance mode:
+#   - "below-threshold": Match students below thresholdPct from exported Excel & tick one by one
+#   - "select-all":      Click CAS's "Select All" button for every matching lesson
+mode: "below-threshold"
+
+# Which attendance percentage to check when mode is "below-threshold":
+#   - "module":  Check the student's attendance in THAT specific module
+#   - "overall": Check the student's weighted overall attendance (useful for Year-Long/S4 modules like ITE4116M)
+#   - "either":  Include if either module OR overall attendance is below thresholdPct
+scope: "overall"
+
+# Threshold percentage (e.g. 70 = students with < 70% attendance)
+thresholdPct: 70
+
+# Set true to also uncheck the "Late" checkbox (DG_Late) for matched students (or all in select-all)
+uncheckLate: false
+
+# Lesson date range filter (YYYY-MM-DD, "today", or "" for no limit):
+# Example: "2026-12-01" to "2026-12-07"
+dateFrom: ""
+dateTo: ""
+
+# Skip future lessons (dates after today) automatically, even when dateTo is empty
+skipFutureLessons: true
+
+# Safety switch:
+#   - false: DRY-RUN (previews what would be ticked/unchecked without clicking Save)
+#   - true:  LIVE SAVE (ticks checkboxes / Select All and clicks Save on CAS)
+apply: false
