@@ -70,6 +70,7 @@ node "scripts/export-attendance-report.js" --campus HKIIT --course IT114115,IT31
 
 **Important rules before opening lesson popups:**
 - **Never open lesson popups across all modules unprompted.** If the user did not specify which module(s), run `--list` first (~3s, no popups) and **ask the user** which module(s), date range, and mode (`below-threshold` vs `select-all`, `uncheck-late` or not) they want.
+- **Ensure exported reports exist for `below-threshold`:** Before running `take-attendance.js` in `below-threshold` mode, if `exports/attendance-report/` has no `.xlsx` files (or the user asks for fresh/latest CAS data), run **Workflow 2 (Export)** first so `<70%` students are calculated from up-to-date CAS reports.
 - **Never open lesson popups just to count or list lessons.** Use `--list-lessons --module <CODE>` to read lesson dates and activity names directly from the `summary.aspx` table with zero popups (note: the `Present` column on `summary.aspx` like `10/19` is a cached/stale count and may lag behind live saved changes inside the lesson popup).
 
 Run [take-attendance.js](../../../scripts/take-attendance.js) directly (after Browser Preflight):
