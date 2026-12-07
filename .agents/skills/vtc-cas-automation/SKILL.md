@@ -68,13 +68,20 @@ node "scripts/export-attendance-report.js" --campus HKIIT --course IT114115,IT31
 
 ### 3. List Owned Modules & Take Attendance (`summary.aspx`)
 
+**Important rules before opening lesson popups:**
+- **Never open lesson popups across all modules unprompted.** If the user did not specify which module(s), run `--list` first (~3s, no popups) and **ask the user** which module(s), date range, and mode (`below-threshold` vs `select-all`, `uncheck-late` or not) they want.
+- **Never open lesson popups just to count or list lessons.** Use `--list-lessons --module <CODE>` to read lesson dates and attendance counts directly from the `summary.aspx` table with zero popups.
+
 Run [take-attendance.js](../../../scripts/take-attendance.js) directly (after Browser Preflight):
 
 ```powershell
-# List all modules the user owns on summary.aspx -> Show all
+# List all modules the user owns on summary.aspx -> Show all (no popups)
 node "scripts/take-attendance.js" --list
 
-# Preview taking attendance (no Save)
+# List lesson dates & counts for a specific module (no popups)
+node "scripts/take-attendance.js" --list-lessons --module ITE4116M
+
+# Preview taking attendance for a specific module (opens popups for matching dates, no Save)
 node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --scope overall --dry-run
 
 # Apply only after user confirms the preview

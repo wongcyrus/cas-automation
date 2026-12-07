@@ -30,6 +30,7 @@ function parseCliArgs(argv) {
     skipFutureLessons: null,
     apply: null, // Safety: dry-run by default unless --apply (or config.apply=true) is set
     limitLessons: null,
+    listLessons: false,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -86,6 +87,8 @@ function parseCliArgs(argv) {
     } else if (token === '--limit' && next) {
       i++;
       args.limitLessons = parseInt(next, 10);
+    } else if (token === '--list-lessons') {
+      args.listLessons = true;
     } else if (token === '--apply') {
       args.apply = true;
     } else if (token === '--dry-run') {
@@ -118,7 +121,8 @@ Options:
       --keep-late           Do not uncheck Late checkboxes (overrides config)
       --include-future      Include future-dated lessons (default skips lessons after today)
       --limit <n>           Max lesson rows per module (useful for testing)
-      --list                List all modules you own from summary.aspx -> Show all
+      --list                List all modules you own from summary.aspx -> Show all (no popups)
+      --list-lessons        List lesson rows/dates/counts for target module(s) (no popups)
       --dry-run             Preview matches without ticking or clicking Save (default)
       --apply               Actually tick checkboxes / Select All and click Save
       --list                Print available modules from CAS summary.aspx
@@ -582,7 +586,7 @@ async function main() {
   );
 
   let attendanceIndex = { byModule: new Map(), allActive: new Map() };
-  if (!args.listOptions && mode === 'below-threshold') {
+  if (!args.listOptions && !args.listLessons && mode === 'below-threshold') {
     attendanceIndex = await loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger);
   }
 
@@ -656,7 +660,7 @@ async function main() {
 
       const modTargets =
         scope === 'overall' ? attendanceIndex.allActiveLow : attendanceIndex.byModule.get(mod.code.toUpperCase());
-      if (mode === 'below-threshold') {
+      if (!args.listLessons && mode === 'below-threshold') {
         const count = modTargets ? modTargets.size : 0;
         logger.log(`Students <${thresholdPct}% for ${mod.code} (scope=${scope}): ${count}`);
         if (count === 0) {
@@ -679,16 +683,34 @@ async function main() {
       const lessonLinks = await page.evaluate(() => {
         const tbl = document.querySelector('#ctl00_ContentHolder_Test');
         if (!tbl) return [];
-        return Array.from(tbl.querySelectorAll('a[id$="_Label13"]')).map((a) => ({
-          id: a.id,
-          label: (a.textContent || '').trim(),
-        }));
+        return Array.from(tbl.querySelectorAll('tr'))
+          .map((tr) => {
+            const a = tr.querySelector('a[id$="_Label13"]');
+            if (!a) return null;
+            const status = tr.querySelector('a[id$="_Label11"]')?.textContent?.trim() || '';
+            const activity = tr.querySelector('a[id$="_Label16"]')?.textContent?.trim() || '';
+            return {
+              id: a.id,
+              label: (a.textContent || '').trim(),
+              status,
+              activity,
+            };
+          })
+          .filter(Boolean);
       });
 
       const filteredLessons = lessonLinks.filter((l) => {
         const ymd = parseCasLessonDate(l.label, config.academicYear);
         return isLessonInDateRange(ymd, dateFrom, dateTo, skipFutureLessons);
       });
+
+      if (args.listLessons) {
+        logger.log(`Lessons for ${mod.code}: ${lessonLinks.length} total | ${filteredLessons.length} matching (${dateRangeLabel}):`);
+        for (const l of filteredLessons) {
+          logger.log(`  - ${l.label} | ${l.status} | ${l.activity}`);
+        }
+        continue;
+      }
 
       const lessonsToProcess = args.limitLessons ? filteredLessons.slice(0, args.limitLessons) : filteredLessons;
       logger.log(
