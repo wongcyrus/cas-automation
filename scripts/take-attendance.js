@@ -707,7 +707,7 @@ async function main() {
       if (args.listLessons) {
         logger.log(`Lessons for ${mod.code}: ${lessonLinks.length} total | ${filteredLessons.length} matching (${dateRangeLabel}):`);
         for (const l of filteredLessons) {
-          logger.log(`  - ${l.label} | ${l.status} | ${l.activity}`);
+          logger.log(`  - ${l.label} | cached table count: ${l.status} | ${l.activity}`);
         }
         continue;
       }
