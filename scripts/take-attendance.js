@@ -778,6 +778,111 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
   }
 }
 
+async function waitForLoadMaskGone(page, timeoutMs = 15000) {
+  await waitUntilCondition(
+    page,
+    () => {
+      const masks = Array.from(document.querySelectorAll('.loadmask'));
+      return masks.every((m) => m.offsetParent === null || getComputedStyle(m).display === 'none' || getComputedStyle(m).visibility === 'hidden');
+    },
+    null,
+    'CAS loadmask to clear',
+    timeoutMs
+  ).catch(() => {});
+}
+
+async function ensureAllModulesShown(page) {
+  await waitForLoadMaskGone(page);
+  const showAllBtn = page.locator('#ctl00_ContentHolder_lkbMAll');
+  if ((await showAllBtn.count()) > 0) {
+    await showAllBtn.click({ timeout: 10000 });
+    await waitUntilCondition(
+      page,
+      () => {
+        const masks = Array.from(document.querySelectorAll('.loadmask'));
+        const masked = masks.some((m) => m.offsetParent !== null && getComputedStyle(m).display !== 'none');
+        if (masked) return false;
+        return document.querySelector('#ctl00_ContentHolder_hidMFilterFlag')?.value === 'm_all';
+      },
+      null,
+      'All Modules (hidMFilterFlag=m_all)',
+      20000
+    );
+    await waitForPageReady(page, 400);
+  }
+}
+
+async function selectModuleAndShowAll(page, mod, logger) {
+  await ensureAllModulesShown(page);
+  await waitForLoadMaskGone(page);
+  const modLinkId = await page.evaluate((code) => {
+    const links = Array.from(document.querySelectorAll('a[id*="Linkbutton2"]'));
+    const match = links.find((a) => (a.textContent || '').trim().toUpperCase() === code.toUpperCase());
+    return match ? match.id : null;
+  }, mod.code);
+  if (!modLinkId) {
+    throw new Error(`Module ${mod.code} not found on summary.aspx after Show all.`);
+  }
+  await page.locator(`#${modLinkId}`).click();
+  await waitUntilCondition(
+    page,
+    (code) => {
+      const masks = Array.from(document.querySelectorAll('.loadmask'));
+      const masked = masks.some((m) => m.offsetParent !== null && getComputedStyle(m).display !== 'none');
+      if (masked) return false;
+      const labels = Array.from(document.querySelectorAll('#ctl00_ContentHolder_Test a[id$="_Label16"]'));
+      return labels.some((el) => (el.textContent || '').toUpperCase().includes(code.toUpperCase()));
+    },
+    mod.code,
+    `lesson table for ${mod.code}`,
+    15000
+  );
+  await waitForLoadMaskGone(page);
+  await waitForPageReady(page, 500);
+
+  // Expand "Show all" for Lessons/Activities if only recent lessons are shown
+  const showAllLessonsBtn = page.locator('#ctl00_ContentHolder_lkbAShowall');
+  if ((await showAllLessonsBtn.count()) > 0) {
+    logger.log(`Clicking "Show all" lessons for ${mod.code}...`);
+    const isAllShown = () => {
+      const masks = Array.from(document.querySelectorAll('.loadmask'));
+      const masked = masks.some((m) => m.offsetParent !== null && getComputedStyle(m).display !== 'none');
+      if (masked) return false;
+      return (
+        document.querySelector('#ctl00_ContentHolder_hidAFilterFlag')?.value === 'm_all' ||
+        !document.querySelector('#ctl00_ContentHolder_lkbAShowall')
+      );
+    };
+    await showAllLessonsBtn.click({ timeout: 10000 }).catch(() => {});
+    try {
+      await waitUntilCondition(
+        page,
+        isAllShown,
+        null,
+        `All Activities for ${mod.code} (hidAFilterFlag=m_all)`,
+        15000
+      );
+    } catch (err) {
+      const alreadyShown = await page.evaluate(isAllShown).catch(() => false);
+      if (!alreadyShown && (await showAllLessonsBtn.count()) > 0) {
+        logger.log(`Retrying "Show all" lessons click for ${mod.code}...`);
+        await waitForLoadMaskGone(page);
+        await showAllLessonsBtn.click({ timeout: 10000 }).catch(() => {});
+        await waitUntilCondition(
+          page,
+          isAllShown,
+          null,
+          `All Activities for ${mod.code} (hidAFilterFlag=m_all)`,
+          15000
+        );
+      } else if (!alreadyShown) {
+        throw err;
+      }
+    }
+    await waitForPageReady(page, 400);
+  }
+}
+
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (args.help) {
@@ -854,24 +959,12 @@ async function main() {
   const { context, page } = session;
 
   try {
-    await ensureCasLoggedIn(page, config, logger);
-
-    logger.log(`Opening ${summaryUrl} and clicking "Show all"...`);
+    logger.log(`Opening ${summaryUrl}...`);
     await page.goto(summaryUrl, { waitUntil: 'domcontentloaded' });
+    await ensureCasLoggedIn(page, config, logger);
     await waitForPageReady(page, 800);
 
-    const showAllBtn = page.locator('#ctl00_ContentHolder_lkbMAll');
-    if ((await showAllBtn.count()) > 0) {
-      await showAllBtn.click();
-      await waitUntilCondition(
-        page,
-        () => document.querySelector('#ctl00_ContentHolder_hidMFilterFlag')?.value === 'm_all',
-        null,
-        'All Modules (hidMFilterFlag=m_all)',
-        20000
-      );
-      await waitForPageReady(page, 500);
-    }
+    await ensureAllModulesShown(page);
 
     const modules = await page.evaluate(() => {
       return Array.from(document.querySelectorAll('a[id*="Linkbutton2"]')).map((a) => ({
@@ -986,9 +1079,18 @@ async function main() {
       return;
     }
 
+    if (!moduleFilters || moduleFilters.length === 0) {
+      const available = modules
+        .map((m) => m.code)
+        .filter((code) => code && code.toLowerCase() !== 'other modules');
+      throw new Error(
+        `No module specified. Pass --modules <CODE> (e.g. --modules ITE4116M) or set modules in take-attendance.config.yaml. Available: ${available.join(', ')}`
+      );
+    }
+
     const targetModules = modules.filter((m) => {
       if (m.code.toLowerCase() === 'other modules') return false;
-      if (!moduleFilters || moduleFilters.includes('ALL')) return true;
+      if (moduleFilters.includes('ALL')) return true;
       return moduleFilters.includes(m.code.toUpperCase());
     });
 
@@ -1030,23 +1132,7 @@ async function main() {
         }
       }
 
-      await page.locator(`#${mod.id}`).click();
-      await waitForPageReady(page, 1200);
-
-      // Expand "Show all" for Lessons/Activities if only recent lessons are shown
-      const showAllLessonsBtn = page.locator('#ctl00_ContentHolder_lkbAShowall');
-      if ((await showAllLessonsBtn.count()) > 0) {
-        logger.log(`Clicking "Show all" lessons for ${mod.code}...`);
-        await showAllLessonsBtn.click();
-        await waitUntilCondition(
-          page,
-          () => document.querySelector('#ctl00_ContentHolder_hidAFilterFlag')?.value === 'm_all',
-          null,
-          `All Activities for ${mod.code} (hidAFilterFlag=m_all)`,
-          20000
-        );
-        await waitForPageReady(page, 500);
-      }
+      await selectModuleAndShowAll(page, mod, logger);
 
       const lessonLinks = await page.evaluate(() => {
         const tbl = document.querySelector('#ctl00_ContentHolder_Test');
@@ -1106,27 +1192,54 @@ async function main() {
         totalLessonsVisited++;
         logger.log(`\n-> Opening lesson: ${mod.code} | ${lesson.label} (${lesson.durationHours}h)`);
 
-        const [popupPage] = await Promise.all([
-          context.waitForEvent('page', { timeout: 20000 }),
-          page.locator(`#${lesson.id}`).click(),
-        ]);
+        const beforeUrl = page.url();
+        let opened = null;
+        const popupPromise = context
+          .waitForEvent('page', { timeout: 20000 })
+          .then((p) => ({ kind: 'popup', targetPage: p }))
+          .catch(() => null);
+        const sameTabPromise = waitUntilCondition(
+          page,
+          (prev) =>
+            window.location.href !== prev &&
+            Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
+          beforeUrl,
+          `lesson attendance sheet (${lesson.label})`,
+          20000
+        )
+          .then(() => ({ kind: 'same-tab', targetPage: page }))
+          .catch(() => null);
+
+        await page.locator(`#${lesson.id}`).click();
+        opened = await Promise.race([popupPromise, sameTabPromise]);
+        if (!opened) {
+          opened = await Promise.all([popupPromise, sameTabPromise]).then((res) => res.find(Boolean) || null);
+        }
+        if (!opened) {
+          throw new Error(`Timed out waiting for lesson sheet (${mod.code} | ${lesson.label}) to open in popup or same tab.`);
+        }
+        const lessonPage = opened.targetPage;
 
         try {
+          await lessonPage.waitForLoadState('domcontentloaded');
+          await waitUntilCondition(
+            lessonPage,
+            () => Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
+            null,
+            `attendance sheet (${mod.code} | ${lesson.label})`,
+            20000
+          );
+          const openedModuleText = await lessonPage.evaluate(() => (document.body?.innerText || '').slice(0, 600));
+          if (!openedModuleText.toUpperCase().includes(mod.code.toUpperCase())) {
+            throw new Error(`Module mismatch on opened attendance sheet! Expected ${mod.code}, got: ${openedModuleText.replace(/\s+/g, ' ').slice(0, 140)}`);
+          }
           if (args.backupOnly) {
-            await popupPage.waitForLoadState('domcontentloaded');
-            await waitUntilCondition(
-              popupPage,
-              () => Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
-              null,
-              `attendance sheet for backup (${lesson.label})`,
-              20000
-            );
-            const snap = await exportPopupBackup(popupPage, backupRunDir, lessonIdx, mod.code, lesson, logger);
+            const snap = await exportPopupBackup(lessonPage, backupRunDir, lessonIdx, mod.code, lesson, logger);
             backupEntries.push(snap);
           } else {
             const backupInfo = backupRunDir ? { dir: backupRunDir, lessonIdx, entries: backupEntries } : null;
             const res = await processLessonPopup(
-              popupPage,
+              lessonPage,
               mod.code,
               lesson,
               modTargets,
@@ -1173,14 +1286,21 @@ async function main() {
             if (res.saved) totalSaved++;
           }
         } finally {
-          await popupPage.close().catch(() => {});
+          if (opened.kind === 'popup') {
+            await lessonPage.close().catch(() => {});
+          } else {
+            await page.goto(summaryUrl, { waitUntil: 'domcontentloaded' });
+            await selectModuleAndShowAll(page, mod, logger);
+          }
         }
 
         await waitForPageReady(page, 600);
       }
     }
 
-    if (backupRunDir && backupEntries.length > 0) {
+    let manifestWritten = false;
+    const flushBackupManifest = () => {
+      if (manifestWritten || !backupRunDir || backupEntries.length === 0) return;
       fs.mkdirSync(backupRunDir, { recursive: true });
       const manifestPath = path.join(backupRunDir, 'manifest.json');
       fs.writeFileSync(
@@ -1188,7 +1308,7 @@ async function main() {
         JSON.stringify(
           {
             createdAt: new Date().toISOString(),
-            modules: targetModules.map((m) => m.code),
+            modules: Array.from(new Set(backupEntries.map((e) => e.moduleCode))),
             lessons: backupEntries,
           },
           null,
@@ -1196,9 +1316,12 @@ async function main() {
         ),
         'utf8'
       );
+      manifestWritten = true;
       logger.log(`\nBackup saved (${backupEntries.length} lesson(s)): ${backupRunDir}`);
       logger.log(`To rollback later: node scripts/take-attendance.js --rollback "${path.relative(workDir, backupRunDir)}" --apply`);
-    }
+    };
+
+    flushBackupManifest();
 
     if (studentPlanMap.size > 0) {
       logger.log(`\nPer-student update plan (${studentPlanMap.size} student(s), target=${targetPct > 0 ? `${targetPct}%` : 'unlimited'}):`);
@@ -1246,6 +1369,26 @@ async function main() {
     await page.screenshot({ path: config.errorScreenshot, fullPage: true }).catch(() => {});
     throw err;
   } finally {
+    if (typeof backupRunDir !== 'undefined' && backupRunDir && typeof backupEntries !== 'undefined' && backupEntries.length > 0) {
+      const manifestPath = path.join(backupRunDir, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        fs.mkdirSync(backupRunDir, { recursive: true });
+        fs.writeFileSync(
+          manifestPath,
+          JSON.stringify(
+            {
+              createdAt: new Date().toISOString(),
+              modules: Array.from(new Set(backupEntries.map((e) => e.moduleCode))),
+              lessons: backupEntries,
+            },
+            null,
+            2
+          ),
+          'utf8'
+        );
+        logger.log(`\nPartial backup manifest saved (${backupEntries.length} lesson(s)): ${backupRunDir}`);
+      }
+    }
     await session.close();
   }
 }

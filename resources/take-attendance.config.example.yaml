@@ -10,10 +10,9 @@ summaryPath: "summary.aspx"
 inputSubdir: "attendance-report"
 
 # Which modules to process from summary.aspx -> "Show all":
-#   - List specific module codes (e.g. ["ITE4116M", "ITP4124"])
-#   - Or ["ALL"] to process all modules (excluding "Other Modules")
-modules:
-  - "ALL"
+#   - List specific module codes (e.g. ["ITE4116M"])
+#   - Or pass --modules <CODE> on CLI (use ["ALL"] only when you intentionally want every module)
+modules: []
 
 # Attendance mode:
 #   - "below-threshold": Match students below thresholdPct from exported Excel & tick one by one
