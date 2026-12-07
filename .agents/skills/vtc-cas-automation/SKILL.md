@@ -25,7 +25,7 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
 2. **Never use the sandboxed agent browser for CAS Excel downloads:** CAS serves `ModuleActivityReport.xlsx` as `application/octet-stream`, which the agent browser blocks (`DOWNLOAD_BLOCKED`). Always run the Playwright scripts in `../../../scripts/`.
 3. **Handle login seamlessly:**
    - All browser scripts call `openCasSession()`, which automatically attaches to an already-open CAS Chrome session (port `19222` / `9222`) if one is running, or launches Chrome and waits up to 5 minutes for the user to sign in.
-   - If Chrome isn't already logged in, launch the script directly and simply tell the user: *"A Chrome window is open—please sign in to VTC CAS there, and I'll handle the rest."*
+   - Run browser scripts with `BypassSandbox: true`, `WaitMsBeforeAsync: 10000`, and `NotificationTimeoutSeconds: 300`. When the command backgrounds at the login prompt, tell the user *"A Chrome window is open—please sign in to VTC CAS there, and I'll handle the rest"* and end your turn (do not poll or cancel it; you will be notified automatically once login and export finish).
 4. **Prefer CLI parameters over editing YAML:** For one-off runs, pass explicit CLI flags (`--campus`, `--course`, `--semester`, `--module`, `--from`, `--to`, etc.) instead of modifying `config.yaml` or `take-attendance.config.yaml`.
 5. **Never auto-save attendance without confirmation:** Always run `take-attendance.js` with `--dry-run` first, show a plain-English summary of lessons and students, and pass `--apply` **only** after the user confirms.
 
