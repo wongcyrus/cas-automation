@@ -13,7 +13,7 @@ inputSubdir: "attendance-report"
 #   - List specific module codes (e.g. ["ITE4116M", "ITP4124"])
 #   - Or ["ALL"] to process all modules (excluding "Other Modules")
 modules:
-  - "ITE4116M"
+  - "ALL"
 
 # Attendance mode:
 #   - "below-threshold": Match students below thresholdPct from exported Excel & tick one by one
@@ -24,7 +24,7 @@ mode: "below-threshold"
 #   - "module":  Check the student's attendance in THAT specific module
 #   - "overall": Check the student's weighted overall attendance (useful for Year-Long/S4 modules like ITE4116M)
 #   - "either":  Include if either module OR overall attendance is below thresholdPct
-scope: "overall"
+scope: "module"
 
 # Threshold percentage (e.g. 70 = students with < 70% attendance)
 thresholdPct: 70
