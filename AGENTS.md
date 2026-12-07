@@ -10,6 +10,7 @@ Read this file before running, debugging, or adding scripts.
 
 ```text
 CAS Automation/
+├── .agents/skills/vtc-cas-automation/ # Workspace-scoped Antigravity Skill (SKILL.md + references/)
 ├── config.yaml                        # Shared report/analysis config: academicYear, semesters, targets[], outputDir
 ├── take-attendance.config.yaml        # Take-attendance config: modules, mode, scope, thresholdPct, uncheckLate, dateFrom/To
 ├── lib/

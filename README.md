@@ -6,7 +6,7 @@ Playwright-based automation suite and Antigravity **Agent Skill** (`vtc-cas-auto
 
 - **For Humans (Usage, Config & Troubleshooting):** [docs/USAGE.md](./docs/USAGE.md)
 - **For Developers & Extending (Adding New Scripts):** [docs/ADDING-SCRIPTS.md](./docs/ADDING-SCRIPTS.md)
-- **For AI Agents (Skill & Repo Rules):** [SKILL.md](./SKILL.md) and [AGENTS.md](./AGENTS.md)
+- **For AI Agents (Workspace Skill & Repo Rules):** [.agents/skills/vtc-cas-automation/SKILL.md](./.agents/skills/vtc-cas-automation/SKILL.md) and [AGENTS.md](./AGENTS.md)
 
 ## Quick Start (After Cloning from GitHub)
 
@@ -19,11 +19,8 @@ Playwright-based automation suite and Antigravity **Agent Skill** (`vtc-cas-auto
    Copy-Item resources/config.example.yaml config.yaml
    Copy-Item resources/take-attendance.config.example.yaml take-attendance.config.yaml
    ```
-3. **Install as a global Antigravity Agent Skill (Windows, single-copy junction):**
-   ```powershell
-   cmd /c mklink /J "%USERPROFILE%\.gemini\config\skills\vtc-cas-automation" "%CD%"
-   ```
-   *(On macOS/Linux, use `ln -s "$PWD" ~/.gemini/config/skills/vtc-cas-automation`.)*
+3. **Open this folder as your Antigravity workspace:**
+   The skill at `.agents/skills/vtc-cas-automation/SKILL.md` is automatically discovered at the workspace level—no global installation needed.
 4. **Run:**
    - Double-click **`Setup-Login.bat`** and sign in to CAS (optionally save your password in Chrome's `.chrome-profile`).
    - Double-click **`Run-Attendance-Full.bat`** to export all configured classes and build Year 1/2/3+ Excel analysis workbooks, or **`Run-Take-Attendance.bat`** to preview/take attendance.
@@ -42,16 +39,16 @@ Playwright-based automation suite and Antigravity **Agent Skill** (`vtc-cas-auto
 
 ```text
 CAS Automation/
-├── SKILL.md                           # Antigravity Agent Skill definition
+├── .agents/
+│   └── skills/vtc-cas-automation/     # Workspace-level Antigravity Agent Skill
+│       ├── SKILL.md
+│       └── references/                # cli-reference.md, cas-dom-and-quirks.md
 ├── AGENTS.md                          # Repo-level agent instructions
 ├── LICENSE                            # MIT License
 ├── package.json
 ├── resources/                         # Tracked YAML config templates
 │   ├── config.example.yaml
 │   └── take-attendance.config.example.yaml
-├── references/                        # Progressive-disclosure docs for the skill
-│   ├── cli-reference.md
-│   └── cas-dom-and-quirks.md
 ├── docs/                              # Human & developer guides
 │   ├── USAGE.md
 │   └── ADDING-SCRIPTS.md
