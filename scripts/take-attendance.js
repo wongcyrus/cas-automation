@@ -1035,14 +1035,30 @@ async function main() {
         throw new Error(`Backup manifest not found: ${manifestPath}`);
       }
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const allBackedLessons = manifest.lessons || [];
       const lessonsByModule = new Map();
-      for (const entry of manifest.lessons || []) {
+      let matchedRollbackLessons = 0;
+      for (const entry of allBackedLessons) {
         const key = String(entry.moduleCode || '').toUpperCase();
+        if (args.modules && !args.modules.includes('ALL') && !args.modules.includes(key)) {
+          continue;
+        }
+        const ymd = parseCasLessonDate(entry.label, config.academicYear);
+        if (!isLessonInDateRange(ymd, dateFrom, dateTo, skipFutureLessons)) {
+          continue;
+        }
         if (!lessonsByModule.has(key)) lessonsByModule.set(key, []);
         lessonsByModule.get(key).push(entry);
+        matchedRollbackLessons++;
       }
 
-      logger.log(`Loaded rollback manifest (${(manifest.lessons || []).length} lesson(s)) from: ${resolvedBackupDir}`);
+      logger.log(
+        `Loaded rollback manifest (${allBackedLessons.length} lesson(s); ${matchedRollbackLessons} matching ${dateRangeLabel}) from: ${resolvedBackupDir}`
+      );
+      if (matchedRollbackLessons === 0) {
+        logger.log('No backed-up lessons match the current module/date filter.');
+        return;
+      }
       let totalRestored = 0;
       let totalSavedRollback = 0;
 
