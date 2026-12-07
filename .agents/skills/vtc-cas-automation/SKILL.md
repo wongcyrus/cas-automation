@@ -92,6 +92,7 @@ node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --sco
 - Automatically clicks **Show all** for both Modules and Lessons, skips future-dated lessons (`skipFutureLessons: true` by default), and handles both `#AttendList1` and `#AttendList2`.
 - In `below-threshold` mode, automatically stops ticking each student individually once their added lesson hours reach `targetPct` (default `70%`: `(targetPct/100 * contactHours) - attendedHours`), so students closer to `70%` get fewer classes than students further below.
 - **Report sync delay (~1 day):** CAS's R2 Excel report (`Report on Class`) is a delayed snapshot (e.g. `updated as at` the previous day) and does **not** reflect attendance saved in `timeattend.aspx` until the next day. Never re-export R2 immediately after `--apply` expecting to verify the updated `%` in Excel.
+- **Co-teaching shortfall:** Some modules are co-taught, so one teacher only sees their own assigned lessons on `summary.aspx`. If the dry-run plan shows `[SHORTFALL: ...]` (not enough unticked lessons owned by this teacher to reach `70%`), clearly remind the user that the module may be co-taught and the remaining hours belong to another teacher's sessions.
 - Supports `--target-pct`, `--students`, `--exclude`, `--mode select-all`, `--uncheck-late`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, and `--config <file>`.
 
 ### 4. Encrypt / Decrypt PII in Excel Reports (Offline — Password Required)
