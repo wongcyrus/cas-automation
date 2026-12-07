@@ -51,6 +51,7 @@ All scripts accept `--work-dir <path>` (or `CAS_WORK_DIR` env var) to specify wh
 | `--to` | | Include lessons on/before `YYYY-MM-DD` or `today` | `--to 2026-12-07` |
 | `--include-future` | | Include future-dated lessons (default skips them) | `--include-future` |
 | `--limit` | | Max lesson rows per module | `--limit 2` |
+| `--list` | | List all owned modules from `summary.aspx` -> Show all | `--list` |
 | `--dry-run` | | Preview only, never clicks Save (default) | `--dry-run` |
 | `--apply` | | Actually tick/uncheck and click Save | `--apply` |
 

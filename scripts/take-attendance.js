@@ -118,6 +118,7 @@ Options:
       --keep-late           Do not uncheck Late checkboxes (overrides config)
       --include-future      Include future-dated lessons (default skips lessons after today)
       --limit <n>           Max lesson rows per module (useful for testing)
+      --list                List all modules you own from summary.aspx -> Show all
       --dry-run             Preview matches without ticking or clicking Save (default)
       --apply               Actually tick checkboxes / Select All and click Save
       --list                Print available modules from CAS summary.aspx
@@ -605,8 +606,18 @@ async function main() {
       return Array.from(document.querySelectorAll('a[id*="Linkbutton2"]')).map((a) => ({
         id: a.id,
         code: (a.textContent || '').trim(),
+        rowText: a.closest('tr') ? a.closest('tr').innerText.replace(/\s+/g, ' ').trim() : '',
       }));
     });
+
+    if (args.listOptions) {
+      const owned = modules.filter((m) => m.code && m.code.toLowerCase() !== 'other modules');
+      logger.log(`\nOwned modules (${owned.length}):`);
+      for (const m of owned) {
+        logger.log(`  - ${m.rowText || m.code}`);
+      }
+      return;
+    }
 
     if (args.listOptions) {
       const availableModules = modules

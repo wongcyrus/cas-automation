@@ -21,7 +21,7 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
 
 ## Core Rules for the Agent
 
-1. **Run all commands yourself — never ask the user to run `.bat`, `npm`, or `node` commands.** Treat the user as non-technical: execute every script directly (`BypassSandbox: true` for browser/network commands).
+1. **Run all commands yourself — NEVER ask or suggest that the user run `.bat`, `npm`, `node`, or PowerShell commands** (not even as an "either run X or reply" alternative). Treat the user as non-technical: execute every script directly (`BypassSandbox: true` for browser/network commands).
 2. **Never use the sandboxed agent browser for CAS Excel downloads:** CAS serves `ModuleActivityReport.xlsx` as `application/octet-stream`, which the agent browser blocks (`DOWNLOAD_BLOCKED`). Always run the Playwright scripts in `../../../scripts/`.
 3. **Handle login (Windows hidden-shell constraint):**
    - On Windows, Chrome processes launched directly by the agent's `run_command` shell run in a hidden session and are **invisible** to the user.
@@ -66,15 +66,18 @@ node "scripts/export-attendance-report.js" --campus HKIIT --course IT114115,IT31
 - Outputs Windows-safe `.xlsx` files (replaces `:` with `_`) to `<WORK_DIR>/exports/attendance-report/<Campus>/<Course>/<Semester>/`.
 - To discover available Campus & Course names/codes, pass `--list`.
 
-### 3. Take Attendance (`summary.aspx`)
+### 3. List Owned Modules & Take Attendance (`summary.aspx`)
 
-Run [take-attendance.js](../../../scripts/take-attendance.js) directly (with `BypassSandbox: true`) — **dry-run first**:
+Run [take-attendance.js](../../../scripts/take-attendance.js) directly (after Browser Preflight):
 
 ```powershell
-# Step 1: Preview (no Save)
+# List all modules the user owns on summary.aspx -> Show all
+node "scripts/take-attendance.js" --list
+
+# Preview taking attendance (no Save)
 node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --scope overall --dry-run
 
-# Step 2: Apply only after user confirms the preview
+# Apply only after user confirms the preview
 node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --scope overall --apply
 ```
 
