@@ -16,7 +16,8 @@
     "take-attendance": "node scripts/take-attendance.js",
     "take-attendance:apply": "node scripts/take-attendance.js --apply",
     "pii:encrypt": "node scripts/pii-excel.js encrypt --input ./exports",
-    "pii:decrypt": "node scripts/pii-excel.js decrypt --input ./exports"
+    "pii:decrypt": "node scripts/pii-excel.js decrypt --input ./exports",
+    "test": "node test/run-tests.js"
   },
   "dependencies": {
     "exceljs": "^4.4.0",

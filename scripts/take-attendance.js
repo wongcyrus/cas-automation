@@ -35,6 +35,7 @@ function parseCliArgs(argv) {
     apply: null, // Safety: dry-run by default unless --apply (or config.apply=true) is set
     limitLessons: null,
     listLessons: false,
+    listBackups: false,
     backupOnly: false,
     noBackup: false,
     rollbackDir: null,
@@ -115,6 +116,8 @@ function parseCliArgs(argv) {
       args.limitLessons = parseInt(next, 10);
     } else if (token === '--list-lessons') {
       args.listLessons = true;
+    } else if (token === '--list-backups') {
+      args.listBackups = true;
     } else if (token === '--backup-only' || token === '--backup') {
       args.backupOnly = true;
     } else if (token === '--no-backup') {
@@ -159,9 +162,11 @@ Options:
       --limit <n>           Max lesson rows per module (useful for testing)
       --list                List all modules you own from summary.aspx -> Show all (no popups)
       --list-lessons        List lesson rows/dates/counts for target module(s) (no popups)
+      --list-backups        List available backup folders under exports/attendance-backups/ (offline)
       --backup-only         Export lesson backups (#Button3 .xls + manifest.json) without modifying anything
       --no-backup           Skip automatic pre-save backup when running --apply
-      --rollback <dir>      Restore checkboxes from a backup folder (dry-run default; add --apply to save)
+      --rollback <dir|latest>
+                            Restore checkboxes from a backup folder or "latest" (dry-run default; add --apply to save)
       --dry-run             Preview matches without ticking or clicking Save (default)
       --apply               Actually tick checkboxes / Select All and click Save
       --list                Print available modules from CAS summary.aspx
@@ -375,7 +380,77 @@ async function loadLowAttendanceIndex(inputDir, thresholdPct, targetPct, scope, 
       targetPct > 0 ? `${targetPct}%` : 'unlimited'
     }).`
   );
-  return { byModule, allActive, allActiveLow };
+  return { byModule, allActive, allActiveLow, files };
+}
+
+function listBackupRuns(backupsRoot) {
+  if (!fs.existsSync(backupsRoot)) return [];
+  const entries = fs
+    .readdirSync(backupsRoot, { withFileTypes: true })
+    .filter((d) => d.isDirectory())
+    .map((d) => {
+      const dir = path.join(backupsRoot, d.name);
+      const manifestPath = path.join(dir, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) return null;
+      try {
+        const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+        const lessons = Array.isArray(manifest.lessons) ? manifest.lessons : [];
+        const modules = Array.isArray(manifest.modules)
+          ? manifest.modules.map((m) => String(m).toUpperCase())
+          : Array.from(new Set(lessons.map((l) => String(l.moduleCode || '').toUpperCase()).filter(Boolean)));
+        return {
+          name: d.name,
+          dir,
+          createdAt: manifest.createdAt || d.name,
+          modules,
+          lessonCount: lessons.length,
+          firstLesson: lessons[0]?.label || '',
+          lastLesson: lessons[lessons.length - 1]?.label || '',
+        };
+      } catch (_) {
+        return null;
+      }
+    })
+    .filter(Boolean);
+  entries.sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+  return entries;
+}
+
+function resolveRollbackDir(workDir, backupsRoot, rollbackArg, moduleFilters) {
+  if (String(rollbackArg).trim().toLowerCase() !== 'latest') {
+    return path.resolve(workDir, rollbackArg);
+  }
+  const runs = listBackupRuns(backupsRoot);
+  const filtered =
+    moduleFilters && moduleFilters.length > 0 && !moduleFilters.includes('ALL')
+      ? runs.filter((r) => r.modules.some((m) => moduleFilters.includes(m)))
+      : runs;
+  if (filtered.length === 0) {
+    throw new Error(
+      `No matching backup found under ${backupsRoot}` +
+        (moduleFilters && moduleFilters.length > 0 ? ` for module(s) ${moduleFilters.join(', ')}` : '')
+    );
+  }
+  return filtered[0].dir;
+}
+
+function filterRollbackManifestLessons(allBackedLessons, moduleFilters, dateFrom, dateTo, skipFutureLessons, academicYear) {
+  const lessonsByModule = new Map();
+  let matchedCount = 0;
+  for (const entry of allBackedLessons || []) {
+    const key = String(entry.moduleCode || '').toUpperCase();
+    if (moduleFilters && moduleFilters.length > 0 && !moduleFilters.includes('ALL') && !moduleFilters.includes(key)) {
+      continue;
+    }
+    const ymd = parseCasLessonDate(entry.label, academicYear);
+    if (!isLessonInDateRange(ymd, dateFrom, dateTo, skipFutureLessons)) {
+      continue;
+    }
+    if (!lessonsByModule.has(key)) lessonsByModule.set(key, []);
+    lessonsByModule.get(key).push(entry);
+    matchedCount++;
+  }
+  return { lessonsByModule, matchedCount };
 }
 
 async function capturePopupSnapshot(popupPage) {
@@ -664,11 +739,16 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
     });
 
     const targetList = targetStudentsMap ? Array.from(targetStudentsMap.values()) : [];
+    const allActiveList = Array.isArray(args.allActiveStudents) ? args.allActiveStudents : [];
     const matchedToTick = [];
     const matchedToUncheckLate = [];
+    const unmatchedRows = [];
     let alreadyCheckedCount = 0;
 
     for (const row of rows) {
+      if (allActiveList.length > 0 && !allActiveList.some((st) => studentMatchesRow(st, row))) {
+        unmatchedRows.push({ maskedId: row.maskedId, name: row.name });
+      }
       const matchedStudent = targetList.find((st) => studentMatchesRow(st, row));
       if (!matchedStudent) continue;
 
@@ -697,7 +777,15 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
     );
 
     if (matchedToTick.length === 0 && matchedToUncheckLate.length === 0) {
-      return { ticked: 0, wouldTick: 0, uncheckedLate: 0, wouldUncheckLate: 0, alreadyChecked: alreadyCheckedCount, saved: false };
+      return {
+        ticked: 0,
+        wouldTick: 0,
+        uncheckedLate: 0,
+        wouldUncheckLate: 0,
+        alreadyChecked: alreadyCheckedCount,
+        unmatchedRows,
+        saved: false,
+      };
     }
 
     const plannedTicks = [];
@@ -745,6 +833,7 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
         wouldUncheckLate: matchedToUncheckLate.length,
         alreadyChecked: alreadyCheckedCount,
         matchedStudents: Array.from(matchedStudentsSummary.values()),
+        unmatchedRows,
         plannedTicks,
         plannedUncheckLates,
         saved: false,
@@ -769,6 +858,7 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
       wouldUncheckLate: matchedToUncheckLate.length,
       alreadyChecked: alreadyCheckedCount,
       matchedStudents: Array.from(matchedStudentsSummary.values()),
+      unmatchedRows,
       plannedTicks,
       plannedUncheckLates,
       saved: true,
@@ -812,7 +902,7 @@ async function ensureAllModulesShown(page) {
   }
 }
 
-async function selectModuleAndShowAll(page, mod, logger) {
+async function selectModuleAndShowAll(page, mod, logger, targetLesson = null) {
   await ensureAllModulesShown(page);
   await waitForLoadMaskGone(page);
   const modLinkId = await page.evaluate((code) => {
@@ -839,6 +929,19 @@ async function selectModuleAndShowAll(page, mod, logger) {
   );
   await waitForLoadMaskGone(page);
   await waitForPageReady(page, 500);
+
+  if (targetLesson) {
+    const alreadyVisible = await page.evaluate((target) => {
+      const tbl = document.querySelector('#ctl00_ContentHolder_Test');
+      if (!tbl) return false;
+      return Array.from(tbl.querySelectorAll('tr')).some((tr) => {
+        const lbl = (tr.querySelector('a[id$="_Label13"]')?.textContent || '').trim();
+        const act = (tr.querySelector('a[id$="_Label16"]')?.textContent || '').trim();
+        return lbl === target.label && (!target.activity || act === target.activity);
+      });
+    }, targetLesson);
+    if (alreadyVisible) return;
+  }
 
   // Expand "Show all" for Lessons/Activities if only recent lessons are shown
   const showAllLessonsBtn = page.locator('#ctl00_ContentHolder_lkbAShowall');
@@ -976,6 +1079,24 @@ async function main() {
 
   const effectiveArgs = { ...args, apply: applyChanges, mode, scope, thresholdPct, targetPct, uncheckLate, inputDir, dateFrom, dateTo };
   const logger = createLogger(config.logFile, 'CAS Take Attendance');
+  const backupsRoot = path.join(config.baseOutputDir, 'attendance-backups');
+
+  if (args.listBackups) {
+    const runs = listBackupRuns(backupsRoot);
+    if (runs.length === 0) {
+      logger.log(`No backup folders with manifest.json found under ${backupsRoot}`);
+    } else {
+      logger.log(`\nAvailable attendance backups (${runs.length}) under ${backupsRoot}:`);
+      for (const r of runs) {
+        const range = r.firstLesson && r.lastLesson ? `${r.firstLesson} .. ${r.lastLesson}` : 'N/A';
+        logger.log(
+          `  - ${r.name} | Modules: ${r.modules.join(', ') || 'N/A'} | Lessons: ${r.lessonCount} | Range: ${range}`
+        );
+      }
+    }
+    return;
+  }
+
   const dateRangeLabel = `${dateFrom || '*'} .. ${
     skipFutureLessons ? (dateTo && dateTo < getTodayYmd() ? dateTo : `${getTodayYmd()} (no future)`) : dateTo || '*'
   }`;
@@ -986,7 +1107,7 @@ async function main() {
     }`
   );
 
-  let attendanceIndex = { byModule: new Map(), allActive: new Map() };
+  let attendanceIndex = { byModule: new Map(), allActive: new Map(), files: [] };
   if (!args.listOptions && !args.listLessons && !args.backupOnly && !args.rollbackDir && mode === 'below-threshold') {
     attendanceIndex = await loadLowAttendanceIndex(
       inputDir,
@@ -997,6 +1118,7 @@ async function main() {
       excludeStudents,
       logger
     );
+    effectiveArgs.allActiveStudents = Array.from(attendanceIndex.allActive.values());
   }
 
   const session = await openCasSession(config, logger);
@@ -1027,30 +1149,23 @@ async function main() {
       return;
     }
 
-    // Handle --rollback <backup-dir>
+    // Handle --rollback <backup-dir|latest>
     if (args.rollbackDir) {
-      const resolvedBackupDir = path.resolve(workDir, args.rollbackDir);
+      const resolvedBackupDir = resolveRollbackDir(workDir, backupsRoot, args.rollbackDir, args.modules);
       const manifestPath = path.join(resolvedBackupDir, 'manifest.json');
       if (!fs.existsSync(manifestPath)) {
         throw new Error(`Backup manifest not found: ${manifestPath}`);
       }
       const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
       const allBackedLessons = manifest.lessons || [];
-      const lessonsByModule = new Map();
-      let matchedRollbackLessons = 0;
-      for (const entry of allBackedLessons) {
-        const key = String(entry.moduleCode || '').toUpperCase();
-        if (args.modules && !args.modules.includes('ALL') && !args.modules.includes(key)) {
-          continue;
-        }
-        const ymd = parseCasLessonDate(entry.label, config.academicYear);
-        if (!isLessonInDateRange(ymd, dateFrom, dateTo, skipFutureLessons)) {
-          continue;
-        }
-        if (!lessonsByModule.has(key)) lessonsByModule.set(key, []);
-        lessonsByModule.get(key).push(entry);
-        matchedRollbackLessons++;
-      }
+      const { lessonsByModule, matchedCount: matchedRollbackLessons } = filterRollbackManifestLessons(
+        allBackedLessons,
+        args.modules,
+        dateFrom,
+        dateTo,
+        skipFutureLessons,
+        config.academicYear
+      );
 
       logger.log(
         `Loaded rollback manifest (${allBackedLessons.length} lesson(s); ${matchedRollbackLessons} matching ${dateRangeLabel}) from: ${resolvedBackupDir}`
@@ -1103,7 +1218,8 @@ async function main() {
               await lessonPage.close().catch(() => {});
             } else {
               await page.goto(summaryUrl, { waitUntil: 'domcontentloaded' });
-              await selectModuleAndShowAll(page, mod, logger);
+              const nextBl = backedLessons[backedLessons.indexOf(bl) + 1] || null;
+              await selectModuleAndShowAll(page, mod, logger, nextBl);
             }
           }
           await waitForPageReady(page, 500);
@@ -1157,6 +1273,7 @@ async function main() {
     let totalUncheckedLate = 0;
     let totalWouldUncheckLate = 0;
     const allMatchedStudents = new Map();
+    const unmatchedStudentMap = new Map();
     const studentPlanMap = new Map(); // studentNo -> { student, ticks: [], uncheckLates: [], addedHours: 0 }
 
     const backupStamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
@@ -1296,6 +1413,12 @@ async function main() {
               }
               studentPlanMap.get(item.student.studentNo).uncheckLates.push(item.lessonLabel);
             }
+            for (const u of res.unmatchedRows || []) {
+              const key = `${u.maskedId}|${u.name}`;
+              if (!unmatchedStudentMap.has(key)) {
+                unmatchedStudentMap.set(key, u);
+              }
+            }
             if (res.saved) totalSaved++;
           }
         } finally {
@@ -1303,7 +1426,8 @@ async function main() {
             await lessonPage.close().catch(() => {});
           } else {
             await page.goto(summaryUrl, { waitUntil: 'domcontentloaded' });
-            await selectModuleAndShowAll(page, mod, logger);
+            const nextLesson = lessonsToProcess[lessonIdx + 1] || null;
+            await selectModuleAndShowAll(page, mod, logger, nextLesson);
           }
         }
 
@@ -1335,6 +1459,18 @@ async function main() {
     };
 
     flushBackupManifest();
+
+    if (unmatchedStudentMap.size > 0) {
+      const sample = Array.from(unmatchedStudentMap.values())
+        .slice(0, 8)
+        .map((u) => `${u.maskedId} ${u.name}`)
+        .join(', ');
+      logger.log(
+        `\n[WARNING] ${unmatchedStudentMap.size} student(s) in CAS lesson sheet(s) were NOT found in exports/attendance-report/ ` +
+          `(possible missing class Excel exports; loaded ${attendanceIndex.files ? attendanceIndex.files.length : 0} file(s)): ${sample}` +
+          (unmatchedStudentMap.size > 8 ? ` ... (+${unmatchedStudentMap.size - 8} more)` : '')
+      );
+    }
 
     if (studentPlanMap.size > 0) {
       logger.log(`\nPer-student update plan (${studentPlanMap.size} student(s), target=${targetPct > 0 ? `${targetPct}%` : 'unlimited'}):`);
@@ -1412,3 +1548,11 @@ if (require.main === module) {
     process.exit(1);
   });
 }
+
+module.exports = {
+  parseCasLessonDate,
+  isLessonInDateRange,
+  filterRollbackManifestLessons,
+  listBackupRuns,
+  resolveRollbackDir,
+};

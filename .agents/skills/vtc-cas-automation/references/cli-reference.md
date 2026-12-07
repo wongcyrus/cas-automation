@@ -56,9 +56,10 @@ All scripts accept `--work-dir <path>` (or `CAS_WORK_DIR` env var) to specify wh
 | `--limit` | | Max lesson rows per module | `--limit 2` |
 | `--list` | | List all owned modules from `summary.aspx` -> Show all (no popups) | `--list` |
 | `--list-lessons` | | List lesson dates/counts for target module(s) (no popups) | `--list-lessons --module ITE4116M` |
+| `--list-backups` | | List available backup folders under `exports/attendance-backups/` (offline) | `--list-backups` |
 | `--backup-only` | | Export lesson backups (`#Button3` `.xls` + `manifest.json`) without modifying | `--backup-only --module ITE4116M` |
 | `--no-backup` | | Skip automatic pre-save backup when running `--apply` | `--no-backup` |
-| `--rollback` | | Restore `DG_Present`/`DG_Late` from a backup folder (dry-run default) | `--rollback "./exports/attendance-backups/<dir>"` |
+| `--rollback` | | Restore `DG_Present`/`DG_Late` from a backup folder or `latest` (dry-run default) | `--rollback latest --module ITE4116M --from 2026-09-10 --to 2026-09-10` |
 | `--dry-run` | | Preview only, never clicks Save (default) | `--dry-run` |
 | `--apply` | | Actually tick/uncheck and click Save | `--apply` |
 

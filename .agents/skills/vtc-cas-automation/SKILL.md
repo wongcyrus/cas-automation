@@ -40,7 +40,7 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
    - **Discover & build available options dynamically (read from CAS when needed):**
      - **Export / Programmes (`config.yaml` missing):** Run `node "scripts/export-attendance-report.js" --list` (with `BypassSandbox: true`, `NotificationTimeoutSeconds: 300`) to read the user's actual Academic Years, Campuses, and Programmes/Courses directly from CAS, then present `ask_question` choices for Campus, Programme/Course(s), Semester (`S1`, `S2`, `S3`, `ALL`), and Year (`0`, `ALL`).
      - **Analysis (`config.yaml` missing):** Scan `exports/attendance-report/` on disk to build selectable options from the actual `<Campus>`, `<Course>`, and `<Semester>` folders found, plus warning threshold presets (`70% (Recommended)`, `75%`, `80%`).
-     - **Take Attendance / Modules (`take-attendance.config.yaml` missing):** Run `node "scripts/take-attendance.js" --list` (with `BypassSandbox: true`, `NotificationTimeoutSeconds: 300`) to read the user's actual modules directly from CAS `summary.aspx` ("Show all"), then present `ask_question` choices for **Module(s)** (the discovered modules + `ALL`), **Mode** (`below-threshold (Recommended)`, `select-all`), **Scope** (`overall (Recommended)`, `module`, `either`), **Threshold** (`70% (Recommended)`, `75%`, `80%`), **Late checkbox** (`Keep Late unchanged (Recommended)`, `Uncheck Late`), and **Date filter** (`All lessons up to today (Recommended)`, `Today only`, `Custom date range`).
+     - **Take Attendance / Modules (`take-attendance.config.yaml` missing):** Run `node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --list` (with `BypassSandbox: true`, `NotificationTimeoutSeconds: 300`) to read the user's actual modules directly from CAS `summary.aspx` ("Show all"), then present `ask_question` choices for **Module(s)** (the discovered modules; only use `ALL` if explicitly requested), **Mode** (`below-threshold (Recommended)`, `select-all`), **Scope** (`module (Recommended)`, `overall`, `either`), **Threshold** (`70% (Recommended)`, `75%`, `80%`), **Late checkbox** (`Keep Late unchanged (Recommended)`, `Uncheck Late`), and **Date filter** (`All lessons up to today (Recommended)`, `Today only`, `Custom date range`).
    - After the user picks their options, pass them as CLI flags and offer to save a new `config.yaml` / `take-attendance.config.yaml` in `WORK_DIR` using [config.example.yaml](../../../resources/config.example.yaml) or [take-attendance.config.example.yaml](../../../resources/take-attendance.config.example.yaml) as the template.
 
 ---
@@ -52,7 +52,7 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
 Run [analyze-attendance-report.js](../../../scripts/analyze-attendance-report.js) directly:
 
 ```powershell
-node "scripts/analyze-attendance-report.js" --json
+node "scripts/analyze-attendance-report.js" --work-dir "<WORK_DIR>" --json
 ```
 
 - If `.xlsx` files already exist under `exports/attendance-report/`, this completes offline in ~1 second—do **not** open Chrome or ask the user to log in.
@@ -63,7 +63,7 @@ node "scripts/analyze-attendance-report.js" --json
 Run [export-attendance-report.js](../../../scripts/export-attendance-report.js) directly (with `BypassSandbox: true`, `NotificationTimeoutSeconds: 300`):
 
 ```powershell
-node "scripts/export-attendance-report.js" --campus HKIIT --course IT114115,IT314115 --semester S1 --years 0
+node "scripts/export-attendance-report.js" --work-dir "<WORK_DIR>" --campus HKIIT --course IT114115,IT314115 --semester S1 --years 0
 ```
 
 - Outputs Windows-safe `.xlsx` files (replaces `:` with `_`) to `<WORK_DIR>/exports/attendance-report/<Campus>/<Course>/<Semester>/`.
@@ -72,31 +72,34 @@ node "scripts/export-attendance-report.js" --campus HKIIT --course IT114115,IT31
 ### 3. List Owned Modules & Take Attendance (`summary.aspx`)
 
 **Important rules before opening lesson popups:**
-- **Never open lesson popups across all modules unprompted.** If the user did not specify which module(s), run `--list` first (~3s, no popups) and **ask the user** which module(s), date range, and mode (`below-threshold` vs `select-all`, `uncheck-late` or not) they want.
-- **Ensure exported reports exist for `below-threshold`:** Before running `take-attendance.js` in `below-threshold` mode, if `exports/attendance-report/` has no `.xlsx` files (or the user asks for fresh/latest CAS data), run **Workflow 2 (Export)** first so `<70%` students are calculated from up-to-date CAS reports.
+- **Never open lesson popups across all modules unprompted.** If the user did not specify which module(s), run `--list` first (~3s, no popups) and **ask the user** which module(s), date range, and mode (`below-threshold` vs `select-all`, `uncheck-late` or not) they want. When the user says "all" for a module or backup, interpret that as **all lessons in that module** (and confirm whether to include future lessons), never all modules at once unless explicitly requested.
+- **Ensure exported reports cover all classes for `below-threshold`:** Before running `take-attendance.js` in `below-threshold` mode, if `exports/attendance-report/` has no `.xlsx` files (or only a subset of classes/campuses), run **Workflow 2 (Export)** first so `<70%` students are calculated from up-to-date CAS reports. If the dry-run logs `[WARNING] ... student(s) in CAS lesson sheet(s) were NOT found in exports/attendance-report/`, alert the user that some classes are missing from the exported reports and offer to export them first.
 - **Never open lesson popups just to count or list lessons.** Use `--list-lessons --module <CODE>` to read lesson dates and activity names directly from the `summary.aspx` table with zero popups (note: the `Present` column on `summary.aspx` like `10/19` is a cached/stale count and may lag behind live saved changes inside the lesson popup).
 
-Run [take-attendance.js](../../../scripts/take-attendance.js) directly (after Browser Preflight):
+Run [take-attendance.js](../../../scripts/take-attendance.js) directly (after Browser Preflight; always pass `--work-dir "<WORK_DIR>"` when running from outside the repo root):
 
 ```powershell
 # List all modules the user owns on summary.aspx -> Show all (no popups)
-node "scripts/take-attendance.js" --list
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --list
 
 # List lesson dates & counts for a specific module (no popups)
-node "scripts/take-attendance.js" --list-lessons --module ITE4116M
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --list-lessons --module ITE4116M
 
 # Preview taking attendance for a specific module (opens popups for matching dates, no Save)
-node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --scope overall --dry-run
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --module ITE4116M --mode below-threshold --scope module --dry-run
 
 # Apply only after user confirms the preview (auto-backs up each modified lesson first)
-node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --scope overall --apply
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --module ITE4116M --mode below-threshold --scope module --apply
+
+# List existing backup folders (offline, no Chrome needed)
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --list-backups
 
 # Backup all lessons of a module without modifying anything (#Button3 .xls + manifest.json)
-node "scripts/take-attendance.js" --module ITE4116M --backup-only
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --module ITE4116M --backup-only
 
-# Rollback from a backup folder (dry-run preview first, then --apply to restore; supports --from / --to / --modules filters)
-node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --from YYYY-MM-DD --to YYYY-MM-DD --dry-run
-node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --from YYYY-MM-DD --to YYYY-MM-DD --apply
+# Rollback from a backup folder or "latest" (dry-run preview first, then --apply; supports --from / --to / --modules filters)
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --rollback latest --module ITE4116M --from YYYY-MM-DD --to YYYY-MM-DD --dry-run
+node "scripts/take-attendance.js" --work-dir "<WORK_DIR>" --rollback latest --module ITE4116M --from YYYY-MM-DD --to YYYY-MM-DD --apply
 ```
 
 - Automatically clicks **Show all** for both Modules and Lessons, skips future-dated lessons (`skipFutureLessons: true` by default), and handles both `#AttendList1` and `#AttendList2`.
@@ -112,8 +115,8 @@ Run [pii-excel.js](../../../scripts/pii-excel.js) to encrypt or decrypt `Student
 ```powershell
 # Ask the user for a password first (never invent or hardcode a password)
 $env:CAS_PII_PASSWORD = "<user-password>"
-node "scripts/pii-excel.js" encrypt --input "./exports/attendance-analysis"
-node "scripts/pii-excel.js" decrypt --input "./exports/attendance-analysis" --in-place
+node "scripts/pii-excel.js" encrypt --work-dir "<WORK_DIR>" --input "./exports/attendance-analysis"
+node "scripts/pii-excel.js" decrypt --work-dir "<WORK_DIR>" --input "./exports/attendance-analysis" --in-place
 Remove-Item Env:CAS_PII_PASSWORD
 ```
 

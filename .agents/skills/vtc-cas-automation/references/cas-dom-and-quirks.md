@@ -26,3 +26,6 @@
    - Wait until the next day's CAS refresh before re-exporting R2 to see newly saved attendance reflected in the Excel percentages.
 8. **Co-Teaching Modules:**
    - On `summary.aspx`, a lecturer only sees the lessons/activities assigned to their own CNA account. For co-taught modules, one teacher cannot mark attendance for the co-teacher's sessions, so `take-attendance.js` flags `[SHORTFALL: ...]` if a student still cannot reach `targetPct` with this teacher's available lessons.
+9. **Popup vs Same-Tab Lesson Navigation & `.loadmask`:**
+   - Depending on browser/session state, clicking a lesson (`a[id$="_Label13"]`) either opens a child popup window (~1–2s per lesson) or navigates in the same tab (~15–18s per lesson because `summary.aspx` must reload and re-select the module).
+   - ASP.NET UpdatePanel renders `<div class="loadmask"></div>` during postbacks; `take-attendance.js` waits for `.loadmask` to clear, re-expands `"Show all"` Modules/Lessons when needed, and verifies the target module code on every opened sheet.
