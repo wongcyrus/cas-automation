@@ -487,19 +487,23 @@ async function exportPopupBackup(popupPage, backupDir, lessonIdx, moduleCode, le
   let exportedFile = null;
   const exportBtn = popupPage.locator('#Button3');
   if ((await exportBtn.count()) > 0) {
-    const [dl] = await Promise.all([
-      popupPage.waitForEvent('download', { timeout: 25000 }),
-      exportBtn.click(),
-    ]);
-    const origName = dl.suggestedFilename() || `${moduleCode}.xls`;
-    const ext = path.extname(origName) || '.xls';
-    const prefix = String(lessonIdx + 1).padStart(2, '0');
-    const safeLabel = sanitizeFilename(`${moduleCode}_${lesson.label}_${lesson.activity || ''}`).slice(0, 80);
-    const destName = `${prefix}_${safeLabel}${ext}`;
-    const destPath = path.join(backupDir, destName);
-    await dl.saveAs(destPath);
-    exportedFile = destName;
-    logger.log(`  Backup exported -> ${destName}`);
+    try {
+      const [dl] = await Promise.all([
+        popupPage.waitForEvent('download', { timeout: 12000 }),
+        exportBtn.click(),
+      ]);
+      const origName = dl.suggestedFilename() || `${moduleCode}.xls`;
+      const ext = path.extname(origName) || '.xls';
+      const prefix = String(lessonIdx + 1).padStart(2, '0');
+      const safeLabel = sanitizeFilename(`${moduleCode}_${lesson.label}_${lesson.activity || ''}`).slice(0, 80);
+      const destName = `${prefix}_${safeLabel}${ext}`;
+      const destPath = path.join(backupDir, destName);
+      await dl.saveAs(destPath);
+      exportedFile = destName;
+      logger.log(`  Backup exported -> ${destName}`);
+    } catch (err) {
+      logger.log(`  [WARN] Backup .xls download skipped (${err.message.split('\n')[0]}); JSON snapshot still saved.`);
+    }
   }
 
   return {
@@ -661,6 +665,11 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
         return { ticked: 0, wouldTick: 0, uncheckedLate: 0, wouldUncheckLate: 0, saved: false };
       }
 
+      if (backupInfo) {
+        const snap = await exportPopupBackup(popupPage, backupInfo.dir, backupInfo.lessonIdx, moduleCode, lesson, logger);
+        backupInfo.entries.push(snap);
+      }
+
       let tickedCount = 0;
       if (selectAllState.uncheckedPresentIds.length > 0) {
         if (String(selectAllState.hfSelectAll).toLowerCase() === 'true' && (await popupPage.locator('#selectAll').count()) > 0) {
@@ -690,11 +699,6 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
           await popupPage.waitForTimeout(100);
           uncheckedLate++;
         }
-      }
-
-      if (backupInfo) {
-        const snap = await exportPopupBackup(popupPage, backupInfo.dir, backupInfo.lessonIdx, moduleCode, lesson, logger);
-        backupInfo.entries.push(snap);
       }
 
       logger.log('  Clicking Save (#submit1)...');
