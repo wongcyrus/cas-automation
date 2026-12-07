@@ -883,6 +883,50 @@ async function selectModuleAndShowAll(page, mod, logger) {
   }
 }
 
+async function openLessonSheet(context, page, lessonId, label, modCode) {
+  const beforeUrl = page.url();
+  const popupPromise = context
+    .waitForEvent('page', { timeout: 20000 })
+    .then((p) => ({ kind: 'popup', targetPage: p }))
+    .catch(() => null);
+  const sameTabPromise = waitUntilCondition(
+    page,
+    (prev) =>
+      window.location.href !== prev &&
+      Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
+    beforeUrl,
+    `lesson attendance sheet (${label})`,
+    20000
+  )
+    .then(() => ({ kind: 'same-tab', targetPage: page }))
+    .catch(() => null);
+
+  await page.locator(`#${lessonId}`).click();
+  let opened = await Promise.race([popupPromise, sameTabPromise]);
+  if (!opened) {
+    opened = await Promise.all([popupPromise, sameTabPromise]).then((res) => res.find(Boolean) || null);
+  }
+  if (!opened) {
+    throw new Error(`Timed out waiting for lesson sheet (${modCode} | ${label}) to open in popup or same tab.`);
+  }
+  const lessonPage = opened.targetPage;
+  await lessonPage.waitForLoadState('domcontentloaded');
+  await waitUntilCondition(
+    lessonPage,
+    () => Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
+    null,
+    `attendance sheet (${modCode} | ${label})`,
+    20000
+  );
+  const openedModuleText = await lessonPage.evaluate(() => (document.body?.innerText || '').slice(0, 600));
+  if (!openedModuleText.toUpperCase().includes(modCode.toUpperCase())) {
+    throw new Error(
+      `Module mismatch on opened attendance sheet! Expected ${modCode}, got: ${openedModuleText.replace(/\s+/g, ' ').slice(0, 140)}`
+    );
+  }
+  return opened;
+}
+
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (args.help) {
@@ -1008,20 +1052,7 @@ async function main() {
           logger.log(`Module ${modCode} not found on summary.aspx; skipping.`);
           continue;
         }
-        await page.locator(`#${mod.id}`).click();
-        await waitForPageReady(page, 1200);
-        const showAllLessonsBtn = page.locator('#ctl00_ContentHolder_lkbAShowall');
-        if ((await showAllLessonsBtn.count()) > 0) {
-          await showAllLessonsBtn.click();
-          await waitUntilCondition(
-            page,
-            () => document.querySelector('#ctl00_ContentHolder_hidAFilterFlag')?.value === 'm_all',
-            null,
-            `All Activities for ${mod.code}`,
-            20000
-          );
-          await waitForPageReady(page, 500);
-        }
+        await selectModuleAndShowAll(page, mod, logger);
 
         const liveLessons = await page.evaluate(() => {
           const tbl = document.querySelector('#ctl00_ContentHolder_Test');
@@ -1045,16 +1076,19 @@ async function main() {
             logger.log(`Could not find live lesson row for ${modCode} | ${bl.label} | ${bl.activity}`);
             continue;
           }
-          const [popupPage] = await Promise.all([
-            context.waitForEvent('page', { timeout: 20000 }),
-            page.locator(`#${match.id}`).click(),
-          ]);
+          const opened = await openLessonSheet(context, page, match.id, bl.label, mod.code);
+          const lessonPage = opened.targetPage;
           try {
-            const res = await restoreLessonFromSnapshot(popupPage, bl, effectiveArgs, logger);
+            const res = await restoreLessonFromSnapshot(lessonPage, bl, effectiveArgs, logger);
             totalRestored += res.restoredRows;
             if (res.saved) totalSavedRollback++;
           } finally {
-            await popupPage.close().catch(() => {});
+            if (opened.kind === 'popup') {
+              await lessonPage.close().catch(() => {});
+            } else {
+              await page.goto(summaryUrl, { waitUntil: 'domcontentloaded' });
+              await selectModuleAndShowAll(page, mod, logger);
+            }
           }
           await waitForPageReady(page, 500);
         }
@@ -1192,47 +1226,10 @@ async function main() {
         totalLessonsVisited++;
         logger.log(`\n-> Opening lesson: ${mod.code} | ${lesson.label} (${lesson.durationHours}h)`);
 
-        const beforeUrl = page.url();
-        let opened = null;
-        const popupPromise = context
-          .waitForEvent('page', { timeout: 20000 })
-          .then((p) => ({ kind: 'popup', targetPage: p }))
-          .catch(() => null);
-        const sameTabPromise = waitUntilCondition(
-          page,
-          (prev) =>
-            window.location.href !== prev &&
-            Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
-          beforeUrl,
-          `lesson attendance sheet (${lesson.label})`,
-          20000
-        )
-          .then(() => ({ kind: 'same-tab', targetPage: page }))
-          .catch(() => null);
-
-        await page.locator(`#${lesson.id}`).click();
-        opened = await Promise.race([popupPromise, sameTabPromise]);
-        if (!opened) {
-          opened = await Promise.all([popupPromise, sameTabPromise]).then((res) => res.find(Boolean) || null);
-        }
-        if (!opened) {
-          throw new Error(`Timed out waiting for lesson sheet (${mod.code} | ${lesson.label}) to open in popup or same tab.`);
-        }
+        const opened = await openLessonSheet(context, page, lesson.id, lesson.label, mod.code);
         const lessonPage = opened.targetPage;
 
         try {
-          await lessonPage.waitForLoadState('domcontentloaded');
-          await waitUntilCondition(
-            lessonPage,
-            () => Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
-            null,
-            `attendance sheet (${mod.code} | ${lesson.label})`,
-            20000
-          );
-          const openedModuleText = await lessonPage.evaluate(() => (document.body?.innerText || '').slice(0, 600));
-          if (!openedModuleText.toUpperCase().includes(mod.code.toUpperCase())) {
-            throw new Error(`Module mismatch on opened attendance sheet! Expected ${mod.code}, got: ${openedModuleText.replace(/\s+/g, ' ').slice(0, 140)}`);
-          }
           if (args.backupOnly) {
             const snap = await exportPopupBackup(lessonPage, backupRunDir, lessonIdx, mod.code, lesson, logger);
             backupEntries.push(snap);
