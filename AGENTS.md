@@ -15,12 +15,14 @@ CAS Automation/
 ├── take-attendance.config.yaml        # Take-attendance config: modules, mode, scope, thresholdPct, uncheckLate, dateFrom/To
 ├── lib/
 │   ├── cas-browser.js                 # Shared browser, login, campus resolution, ASP.NET postback & logging helpers
-│   └── cas-excel-parser.js            # Parses CAS non-standard exported .xlsx XML & =minutes/60/hours formulas
+│   ├── cas-excel-parser.js            # Parses CAS non-standard exported .xlsx XML & =minutes/60/hours formulas
+│   └── pii-crypto.js                  # AES-256-GCM + scryptSync PII cell encryption/decryption helper
 ├── scripts/
 │   ├── setup-login.js                 # Opens persistent Chrome profile on port 19222 for password save / live reuse
 │   ├── export-attendance-report.js    # R2: Report on Class (Class Tutor) attendance exporter (export only)
 │   ├── analyze-attendance-report.js   # Standalone post-export Year 1/2/3+ Excel analyzer (offline, supports --json)
-│   └── take-attendance.js             # summary.aspx -> Show all -> lesson popup attendance taker (dry-run default, --apply to save)
+│   ├── take-attendance.js             # summary.aspx -> Show all -> lesson popup attendance taker (dry-run default, --apply to save)
+│   └── pii-excel.js                   # Encrypt/decrypt PII (Student Name, Chinese Name, Student No) in .xlsx reports
 ├── docs/
 │   ├── USAGE.md                       # End-user guide (humans)
 │   └── ADDING-SCRIPTS.md              # Script authoring template & lib/cas-browser.js API

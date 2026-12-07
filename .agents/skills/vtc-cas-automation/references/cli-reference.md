@@ -53,3 +53,18 @@ All scripts accept `--work-dir <path>` (or `CAS_WORK_DIR` env var) to specify wh
 | `--limit` | | Max lesson rows per module | `--limit 2` |
 | `--dry-run` | | Preview only, never clicks Save (default) | `--dry-run` |
 | `--apply` | | Actually tick/uncheck and click Save | `--apply` |
+
+---
+
+## 4. `scripts/pii-excel.js`
+
+| Flag | Short | Description | Example |
+| :--- | :--- | :--- | :--- |
+| `<encrypt\|decrypt>` | | Action subcommand (required) | `encrypt` |
+| `--input` | `-i` | `.xlsx` file or folder to process recursively | `--input "./exports/attendance-analysis"` |
+| `--out` | `-o` | Output file or folder (default adds `_encrypted` / `_decrypted`) | `--out "./protected"` |
+| `--in-place` | | Overwrite input file(s) directly | `--in-place` |
+| `--password` | `-p` | Password (or use `CAS_PII_PASSWORD` env var / interactive prompt) | `--password "..."` |
+| `--columns` | | Comma-separated headers (default: `Student Name,Chinese Name,Student No`) | `--columns "Student Name,Student No"` |
+| `--work-dir` | | Working directory | `--work-dir "."` |
+| `--list` | | Print available modules from CAS `summary.aspx` | `--list` |

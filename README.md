@@ -34,6 +34,7 @@ Playwright-based automation suite and Antigravity **Agent Skill** (`vtc-cas-auto
 | **Whole-Year Analysis (Year 1, 2, 3+)** | `Run-Attendance-Analysis.bat` / `npm run analyze` | Builds Year 1/2/3+ workbooks under `exports\attendance-analysis\` |
 | **Full Pipeline (Export → Analyze)** | `Run-Attendance-Full.bat` / `npm run attendance:full` | Runs export first, then analysis |
 | **Take Attendance (<70% / Select All)** | `Run-Take-Attendance.bat` / `npm run take-attendance` | Opens `summary.aspx` → Show all → lesson popups; dry-run default, `--apply` to save |
+| **Encrypt / Decrypt Excel PII** | `Run-PII-Protect.bat` / `npm run pii:encrypt` | Encrypts or decrypts `Student Name`, `Chinese Name`, and `Student No` using a password (AES-256-GCM) |
 
 ## Project Structure
 

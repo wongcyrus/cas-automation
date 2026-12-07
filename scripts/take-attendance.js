@@ -120,6 +120,7 @@ Options:
       --limit <n>           Max lesson rows per module (useful for testing)
       --dry-run             Preview matches without ticking or clicking Save (default)
       --apply               Actually tick checkboxes / Select All and click Save
+      --list                Print available modules from CAS summary.aspx
   -h, --help                Show this help message
 
 Defaults are loaded from take-attendance.config.yaml (if present), with CLI flags overriding.
@@ -580,7 +581,7 @@ async function main() {
   );
 
   let attendanceIndex = { byModule: new Map(), allActive: new Map() };
-  if (mode === 'below-threshold') {
+  if (!args.listOptions && mode === 'below-threshold') {
     attendanceIndex = await loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger);
   }
 
@@ -606,6 +607,17 @@ async function main() {
         code: (a.textContent || '').trim(),
       }));
     });
+
+    if (args.listOptions) {
+      const availableModules = modules
+        .map((m) => m.code)
+        .filter((code) => code && code.toLowerCase() !== 'other modules');
+      logger.log('\nAvailable Modules on summary.aspx:');
+      for (const code of availableModules) {
+        logger.log(`  - ${code}`);
+      }
+      return;
+    }
 
     const targetModules = modules.filter((m) => {
       if (m.code.toLowerCase() === 'other modules') return false;

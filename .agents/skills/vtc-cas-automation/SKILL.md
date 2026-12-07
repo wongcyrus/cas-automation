@@ -31,6 +31,14 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
      *"To sign in to VTC CAS, please open Windows **File Explorer** → go to **`E:\working\CAS Automation`** (or your CAS folder) → **double-click `Setup-Login.bat`** → sign in to the Chrome window that opens (keep it open), then reply here so I can finish everything automatically."*
 4. **Prefer CLI parameters over editing YAML:** For one-off runs, pass explicit CLI flags (`--campus`, `--course`, `--semester`, `--module`, `--from`, `--to`, etc.) instead of modifying `config.yaml` or `take-attendance.config.yaml`.
 5. **Never auto-save attendance without confirmation:** Always run `take-attendance.js` with `--dry-run` first, show a plain-English summary of lessons and students, and pass `--apply` **only** after the user confirms.
+6. **When config files are missing (or options are unspecified), ask with generated options:**
+   - Before running a workflow, check if `config.yaml` (for Export/Analysis) or `take-attendance.config.yaml` (for Take Attendance) exists in `WORK_DIR`.
+   - If the config file is missing and the user did not specify the required parameters on the command, **never guess**—use `ask_question` to let the user pick from concrete, pre-populated options rather than asking open-ended questions.
+   - **Discover & build available options dynamically (read from CAS when needed):**
+     - **Export / Programmes (`config.yaml` missing):** Run `node "scripts/export-attendance-report.js" --list` (with `BypassSandbox: true`, `NotificationTimeoutSeconds: 300`) to read the user's actual Academic Years, Campuses, and Programmes/Courses directly from CAS, then present `ask_question` choices for Campus, Programme/Course(s), Semester (`S1`, `S2`, `S3`, `ALL`), and Year (`0`, `ALL`).
+     - **Analysis (`config.yaml` missing):** Scan `exports/attendance-report/` on disk to build selectable options from the actual `<Campus>`, `<Course>`, and `<Semester>` folders found, plus warning threshold presets (`70% (Recommended)`, `75%`, `80%`).
+     - **Take Attendance / Modules (`take-attendance.config.yaml` missing):** Run `node "scripts/take-attendance.js" --list` (with `BypassSandbox: true`, `NotificationTimeoutSeconds: 300`) to read the user's actual modules directly from CAS `summary.aspx` ("Show all"), then present `ask_question` choices for **Module(s)** (the discovered modules + `ALL`), **Mode** (`below-threshold (Recommended)`, `select-all`), **Scope** (`overall (Recommended)`, `module`, `either`), **Threshold** (`70% (Recommended)`, `75%`, `80%`), **Late checkbox** (`Keep Late unchanged (Recommended)`, `Uncheck Late`), and **Date filter** (`All lessons up to today (Recommended)`, `Today only`, `Custom date range`).
+   - After the user picks their options, pass them as CLI flags and offer to save a new `config.yaml` / `take-attendance.config.yaml` in `WORK_DIR` using [config.example.yaml](../../../resources/config.example.yaml) or [take-attendance.config.example.yaml](../../../resources/take-attendance.config.example.yaml) as the template.
 
 ---
 
@@ -72,6 +80,20 @@ node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --sco
 
 - Automatically clicks **Show all** for both Modules and Lessons, skips future-dated lessons (`skipFutureLessons: true` by default), and handles both `#AttendList1` and `#AttendList2`.
 - Supports `--mode select-all`, `--uncheck-late`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, and `--config <file>`.
+
+### 4. Encrypt / Decrypt PII in Excel Reports (Offline — Password Required)
+
+Run [pii-excel.js](../../../scripts/pii-excel.js) to encrypt or decrypt `Student Name`, `Chinese Name`, and `Student No` in exported/analysis `.xlsx` files using AES-256-GCM:
+
+```powershell
+# Ask the user for a password first (never invent or hardcode a password)
+$env:CAS_PII_PASSWORD = "<user-password>"
+node "scripts/pii-excel.js" encrypt --input "./exports/attendance-analysis"
+node "scripts/pii-excel.js" decrypt --input "./exports/attendance-analysis" --in-place
+Remove-Item Env:CAS_PII_PASSWORD
+```
+
+- Always ask the user for the password before encrypting/decrypting, pass it via `CAS_PII_PASSWORD` (not logged), and clear `Env:CAS_PII_PASSWORD` afterward.
 
 ---
 
