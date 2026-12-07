@@ -21,3 +21,6 @@
 6. **Chrome Password Manager & CDP:**
    - `launchCasBrowser()` removes `--enable-automation`, `--password-store=basic`, and `--use-mock-keychain` so Chrome's native Password Manager works in `.chrome-profile`.
    - `Setup-Login.bat` binds `--remote-debugging-address=127.0.0.1 --remote-debugging-port=19222` to avoid port `9222` collisions.
+7. **1-Day Report Refresh Delay:**
+   - CAS R2 (`Report on Class`) and the `summary.aspx` `Present` column (`10/19`) lag behind live `timeattend.aspx` saves (the R2 report footer states `The student attendance record is updated as at <previous day>`).
+   - Wait until the next day's CAS refresh before re-exporting R2 to see newly saved attendance reflected in the Excel percentages.
