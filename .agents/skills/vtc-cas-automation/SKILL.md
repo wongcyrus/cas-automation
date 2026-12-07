@@ -23,9 +23,11 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
 
 1. **Run all commands yourself — never ask the user to run `.bat`, `npm`, or `node` commands.** Treat the user as non-technical: execute every script directly (`BypassSandbox: true` for browser/network commands).
 2. **Never use the sandboxed agent browser for CAS Excel downloads:** CAS serves `ModuleActivityReport.xlsx` as `application/octet-stream`, which the agent browser blocks (`DOWNLOAD_BLOCKED`). Always run the Playwright scripts in `../../../scripts/`.
-3. **Handle login seamlessly:**
-   - All browser scripts call `openCasSession()`, which automatically attaches to an already-open CAS Chrome session (port `19222` / `9222`) if one is running, or launches Chrome and waits up to 5 minutes for the user to sign in.
-   - Run browser scripts with `BypassSandbox: true`, `WaitMsBeforeAsync: 10000`, and `NotificationTimeoutSeconds: 300`. When the command backgrounds at the login prompt, tell the user *"A Chrome window is open—please sign in to VTC CAS there, and I'll handle the rest"* and end your turn (do not poll or cancel it; you will be notified automatically once login and export finish).
+3. **Handle login (Windows hidden-shell constraint):**
+   - On Windows, Chrome processes launched directly by the agent's `run_command` shell run in a hidden session and are **invisible** to the user.
+   - Therefore, before running any browser script (`export-attendance-report.js` or `take-attendance.js`), **always check** if a live CAS Chrome session is already open on CDP (`http://127.0.0.1:19222/json/version` or `http://[::1]:9222/json/version`).
+   - **If CDP responds:** Run the browser script directly (`BypassSandbox: true`); it attaches to the user's visible Chrome window and finishes automatically.
+   - **If CDP does NOT respond:** Do **not** launch Chrome from `run_command` (it will be invisible). Instead, tell the user in plain language: *"Please double-click `Setup-Login.bat` in your `CAS Automation` folder and sign in to VTC CAS once (keep Chrome open). Let me know when you're signed in, and I'll run everything else automatically."*
 4. **Prefer CLI parameters over editing YAML:** For one-off runs, pass explicit CLI flags (`--campus`, `--course`, `--semester`, `--module`, `--from`, `--to`, etc.) instead of modifying `config.yaml` or `take-attendance.config.yaml`.
 5. **Never auto-save attendance without confirmation:** Always run `take-attendance.js` with `--dry-run` first, show a plain-English summary of lessons and students, and pass `--apply` **only** after the user confirms.
 
