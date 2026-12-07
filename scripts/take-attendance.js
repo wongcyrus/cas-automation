@@ -2,6 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const {
   resolveWorkDir,
+  sanitizeFilename,
   parseStructuredConfigFile,
   resolveConfigFile,
   parseCommonCliArgs,
@@ -34,6 +35,9 @@ function parseCliArgs(argv) {
     apply: null, // Safety: dry-run by default unless --apply (or config.apply=true) is set
     limitLessons: null,
     listLessons: false,
+    backupOnly: false,
+    noBackup: false,
+    rollbackDir: null,
   };
 
   for (let i = 0; i < argv.length; i++) {
@@ -111,6 +115,13 @@ function parseCliArgs(argv) {
       args.limitLessons = parseInt(next, 10);
     } else if (token === '--list-lessons') {
       args.listLessons = true;
+    } else if (token === '--backup-only' || token === '--backup') {
+      args.backupOnly = true;
+    } else if (token === '--no-backup') {
+      args.noBackup = true;
+    } else if (token === '--rollback' && next) {
+      i++;
+      args.rollbackDir = next.trim();
     } else if (token === '--apply') {
       args.apply = true;
     } else if (token === '--dry-run') {
@@ -148,6 +159,9 @@ Options:
       --limit <n>           Max lesson rows per module (useful for testing)
       --list                List all modules you own from summary.aspx -> Show all (no popups)
       --list-lessons        List lesson rows/dates/counts for target module(s) (no popups)
+      --backup-only         Export lesson backups (#Button3 .xls + manifest.json) without modifying anything
+      --no-backup           Skip automatic pre-save backup when running --apply
+      --rollback <dir>      Restore checkboxes from a backup folder (dry-run default; add --apply to save)
       --dry-run             Preview matches without ticking or clicking Save (default)
       --apply               Actually tick checkboxes / Select All and click Save
       --list                Print available modules from CAS summary.aspx
@@ -364,7 +378,153 @@ async function loadLowAttendanceIndex(inputDir, thresholdPct, targetPct, scope, 
   return { byModule, allActive, allActiveLow };
 }
 
-async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsMap, addedHoursByStudent, args, logger) {
+async function capturePopupSnapshot(popupPage) {
+  return popupPage.evaluate(() => {
+    const tables = [document.querySelector('#AttendList1'), document.querySelector('#AttendList2')].filter(Boolean);
+    const rows = [];
+    for (const tbl of tables) {
+      for (const tr of Array.from(tbl.querySelectorAll('tr'))) {
+        const cb = tr.querySelector('input[id$="_DG_Present"]');
+        if (!cb) continue;
+        const lateCb = tr.querySelector('input[id$="_DG_Late"]');
+        const tds = Array.from(tr.querySelectorAll('td')).map((td) => td.innerText.replace(/\s+/g, ' ').trim());
+        rows.push({
+          cbId: cb.id,
+          presentChecked: Boolean(cb.checked),
+          presentDisabled: Boolean(cb.disabled),
+          lateCbId: lateCb ? lateCb.id : null,
+          lateChecked: lateCb ? Boolean(lateCb.checked) : false,
+          lateDisabled: lateCb ? Boolean(lateCb.disabled) : true,
+          name: tds[3] || '',
+          nickname: tds[4] || '',
+          maskedId: tds[5] || '',
+        });
+      }
+    }
+    return rows;
+  });
+}
+
+async function exportPopupBackup(popupPage, backupDir, lessonIdx, moduleCode, lesson, logger) {
+  fs.mkdirSync(backupDir, { recursive: true });
+  const snapshot = await capturePopupSnapshot(popupPage);
+
+  let exportedFile = null;
+  const exportBtn = popupPage.locator('#Button3');
+  if ((await exportBtn.count()) > 0) {
+    const [dl] = await Promise.all([
+      popupPage.waitForEvent('download', { timeout: 25000 }),
+      exportBtn.click(),
+    ]);
+    const origName = dl.suggestedFilename() || `${moduleCode}.xls`;
+    const ext = path.extname(origName) || '.xls';
+    const prefix = String(lessonIdx + 1).padStart(2, '0');
+    const safeLabel = sanitizeFilename(`${moduleCode}_${lesson.label}_${lesson.activity || ''}`).slice(0, 80);
+    const destName = `${prefix}_${safeLabel}${ext}`;
+    const destPath = path.join(backupDir, destName);
+    await dl.saveAs(destPath);
+    exportedFile = destName;
+    logger.log(`  Backup exported -> ${destName}`);
+  }
+
+  return {
+    moduleCode,
+    label: lesson.label,
+    activity: lesson.activity || '',
+    durationHours: lesson.durationHours,
+    exportedFile,
+    rows: snapshot,
+  };
+}
+
+async function restoreLessonFromSnapshot(popupPage, backupLesson, args, logger) {
+  await popupPage.waitForLoadState('domcontentloaded');
+  await waitUntilCondition(
+    popupPage,
+    () => Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#submit1')),
+    null,
+    `attendance sheet for rollback (${backupLesson.label})`,
+    20000
+  );
+
+  const currentRows = await capturePopupSnapshot(popupPage);
+  const currentById = new Map(currentRows.map((r) => [r.cbId, r]));
+  const changes = [];
+
+  for (const savedRow of backupLesson.rows || []) {
+    const cur = currentById.get(savedRow.cbId);
+    if (!cur || cur.presentDisabled) continue;
+
+    const needPresentChange = cur.presentChecked !== savedRow.presentChecked;
+    const needLateChange =
+      savedRow.lateCbId &&
+      cur.lateCbId &&
+      !savedRow.lateDisabled &&
+      (savedRow.presentChecked ? cur.lateChecked !== savedRow.lateChecked : false);
+
+    if (needPresentChange || needLateChange) {
+      changes.push({ cur, savedRow, needPresentChange, needLateChange });
+    }
+  }
+
+  logger.log(`  Rollback "${backupLesson.label} | ${backupLesson.activity}": ${changes.length} student row(s) differ from backup.`);
+  if (changes.length === 0) {
+    return { restoredRows: 0, saved: false };
+  }
+
+  for (const ch of changes) {
+    const desc = [];
+    if (ch.needPresentChange) desc.push(`Present ${ch.cur.presentChecked}->${ch.savedRow.presentChecked}`);
+    if (ch.needLateChange) desc.push(`Late ${ch.cur.lateChecked}->${ch.savedRow.lateChecked}`);
+    if (!args.apply) {
+      logger.log(`  [DRY-RUN] Would restore ${ch.savedRow.maskedId} (${ch.savedRow.name}): ${desc.join(', ')}`);
+    } else {
+      logger.log(`  Restoring ${ch.savedRow.maskedId} (${ch.savedRow.name}): ${desc.join(', ')}`);
+      if (ch.needPresentChange) {
+        if (ch.savedRow.presentChecked) {
+          await popupPage.locator(`#${ch.savedRow.cbId}`).check();
+        } else {
+          await popupPage.locator(`#${ch.savedRow.cbId}`).uncheck();
+        }
+        await popupPage.waitForTimeout(120);
+      }
+      if (ch.needLateChange && ch.savedRow.presentChecked) {
+        const lateLoc = popupPage.locator(`#${ch.savedRow.lateCbId}`);
+        if (!(await lateLoc.isDisabled())) {
+          if (ch.savedRow.lateChecked) {
+            await lateLoc.check();
+          } else {
+            await lateLoc.uncheck();
+          }
+          await popupPage.waitForTimeout(120);
+        }
+      }
+    }
+  }
+
+  if (!args.apply) {
+    return { restoredRows: changes.length, saved: false };
+  }
+
+  const onDialog = async (dialog) => {
+    logger.log(`  [Dialog] ${dialog.message()} -> accepting`);
+    await dialog.accept().catch(() => {});
+  };
+  popupPage.on('dialog', onDialog);
+  try {
+    logger.log('  Clicking Save (#submit1)...');
+    await Promise.all([
+      popupPage.waitForLoadState('domcontentloaded').catch(() => {}),
+      popupPage.locator('#submit1').click(),
+    ]);
+    await waitForPageReady(popupPage, 1000);
+    return { restoredRows: changes.length, saved: true };
+  } finally {
+    popupPage.off('dialog', onDialog);
+  }
+}
+
+async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsMap, addedHoursByStudent, backupInfo, args, logger) {
   const lessonLabel = `${lesson.label} (${lesson.durationHours}h)`;
   await popupPage.waitForLoadState('domcontentloaded');
   await waitUntilCondition(
@@ -455,6 +615,11 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
           await popupPage.waitForTimeout(100);
           uncheckedLate++;
         }
+      }
+
+      if (backupInfo) {
+        const snap = await exportPopupBackup(popupPage, backupInfo.dir, backupInfo.lessonIdx, moduleCode, lesson, logger);
+        backupInfo.entries.push(snap);
       }
 
       logger.log('  Clicking Save (#submit1)...');
@@ -586,6 +751,11 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
       };
     }
 
+    if (backupInfo && (matchedToTick.length > 0 || matchedToUncheckLate.length > 0)) {
+      const snap = await exportPopupBackup(popupPage, backupInfo.dir, backupInfo.lessonIdx, moduleCode, lesson, logger);
+      backupInfo.entries.push(snap);
+    }
+
     logger.log('  Clicking Save (#submit1)...');
     await Promise.all([
       popupPage.waitForLoadState('domcontentloaded').catch(() => {}),
@@ -668,7 +838,7 @@ async function main() {
   );
 
   let attendanceIndex = { byModule: new Map(), allActive: new Map() };
-  if (!args.listOptions && !args.listLessons && mode === 'below-threshold') {
+  if (!args.listOptions && !args.listLessons && !args.backupOnly && !args.rollbackDir && mode === 'below-threshold') {
     attendanceIndex = await loadLowAttendanceIndex(
       inputDir,
       thresholdPct,
@@ -720,6 +890,91 @@ async function main() {
       return;
     }
 
+    // Handle --rollback <backup-dir>
+    if (args.rollbackDir) {
+      const resolvedBackupDir = path.resolve(workDir, args.rollbackDir);
+      const manifestPath = path.join(resolvedBackupDir, 'manifest.json');
+      if (!fs.existsSync(manifestPath)) {
+        throw new Error(`Backup manifest not found: ${manifestPath}`);
+      }
+      const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+      const lessonsByModule = new Map();
+      for (const entry of manifest.lessons || []) {
+        const key = String(entry.moduleCode || '').toUpperCase();
+        if (!lessonsByModule.has(key)) lessonsByModule.set(key, []);
+        lessonsByModule.get(key).push(entry);
+      }
+
+      logger.log(`Loaded rollback manifest (${(manifest.lessons || []).length} lesson(s)) from: ${resolvedBackupDir}`);
+      let totalRestored = 0;
+      let totalSavedRollback = 0;
+
+      for (const [modCode, backedLessons] of lessonsByModule.entries()) {
+        const mod = modules.find((m) => m.code.toUpperCase() === modCode);
+        if (!mod) {
+          logger.log(`Module ${modCode} not found on summary.aspx; skipping.`);
+          continue;
+        }
+        await page.locator(`#${mod.id}`).click();
+        await waitForPageReady(page, 1200);
+        const showAllLessonsBtn = page.locator('#ctl00_ContentHolder_lkbAShowall');
+        if ((await showAllLessonsBtn.count()) > 0) {
+          await showAllLessonsBtn.click();
+          await waitUntilCondition(
+            page,
+            () => document.querySelector('#ctl00_ContentHolder_hidAFilterFlag')?.value === 'm_all',
+            null,
+            `All Activities for ${mod.code}`,
+            20000
+          );
+          await waitForPageReady(page, 500);
+        }
+
+        const liveLessons = await page.evaluate(() => {
+          const tbl = document.querySelector('#ctl00_ContentHolder_Test');
+          if (!tbl) return [];
+          return Array.from(tbl.querySelectorAll('tr'))
+            .map((tr) => {
+              const a = tr.querySelector('a[id$="_Label13"]');
+              if (!a) return null;
+              return {
+                id: a.id,
+                label: (a.textContent || '').trim(),
+                activity: tr.querySelector('a[id$="_Label16"]')?.textContent?.trim() || '',
+              };
+            })
+            .filter(Boolean);
+        });
+
+        for (const bl of backedLessons) {
+          const match = liveLessons.find((l) => l.label === bl.label && (!bl.activity || l.activity === bl.activity));
+          if (!match) {
+            logger.log(`Could not find live lesson row for ${modCode} | ${bl.label} | ${bl.activity}`);
+            continue;
+          }
+          const [popupPage] = await Promise.all([
+            context.waitForEvent('page', { timeout: 20000 }),
+            page.locator(`#${match.id}`).click(),
+          ]);
+          try {
+            const res = await restoreLessonFromSnapshot(popupPage, bl, effectiveArgs, logger);
+            totalRestored += res.restoredRows;
+            if (res.saved) totalSavedRollback++;
+          } finally {
+            await popupPage.close().catch(() => {});
+          }
+          await waitForPageReady(page, 500);
+        }
+      }
+
+      logger.log('\n============================================================');
+      logger.log(
+        `ROLLBACK DONE (${applyChanges ? 'APPLIED' : 'DRY-RUN'})! Rows ${applyChanges ? 'restored' : 'to restore'}: ${totalRestored} | Saved popups: ${totalSavedRollback}`
+      );
+      logger.log('============================================================');
+      return;
+    }
+
     if (args.listOptions) {
       const availableModules = modules
         .map((m) => m.code)
@@ -752,6 +1007,13 @@ async function main() {
     const allMatchedStudents = new Map();
     const studentPlanMap = new Map(); // studentNo -> { student, ticks: [], uncheckLates: [], addedHours: 0 }
 
+    const backupStamp = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19);
+    const backupRunDir =
+      args.backupOnly || (applyChanges && !args.noBackup)
+        ? path.join(config.baseOutputDir, 'attendance-backups', `${backupStamp}_${targetModules.map((m) => sanitizeFilename(m.code)).join('-')}`)
+        : null;
+    const backupEntries = [];
+
     for (const mod of targetModules) {
       logger.log(`\n============================================================`);
       logger.log(`Module: ${mod.code}`);
@@ -759,7 +1021,7 @@ async function main() {
 
       const modTargets =
         scope === 'overall' ? attendanceIndex.allActiveLow : attendanceIndex.byModule.get(mod.code.toUpperCase());
-      if (!args.listLessons && mode === 'below-threshold') {
+      if (!args.listLessons && !args.backupOnly && mode === 'below-threshold') {
         const count = modTargets ? modTargets.size : 0;
         logger.log(`Students <${thresholdPct}% for ${mod.code} (scope=${scope}): ${count}`);
         if (count === 0) {
@@ -829,8 +1091,9 @@ async function main() {
 
       const addedHoursByStudent = new Map();
 
-      for (const lesson of lessonsToProcess) {
-        if (mode === 'below-threshold' && targetPct > 0 && !uncheckLate && modTargets) {
+      for (let lessonIdx = 0; lessonIdx < lessonsToProcess.length; lessonIdx++) {
+        const lesson = lessonsToProcess[lessonIdx];
+        if (!args.backupOnly && mode === 'below-threshold' && targetPct > 0 && !uncheckLate && modTargets) {
           const anyoneStillNeeds = Array.from(modTargets.values()).some(
             (st) => st.neededHours - (addedHoursByStudent.get(st.studentNo) || 0) > 0
           );
@@ -849,57 +1112,92 @@ async function main() {
         ]);
 
         try {
-          const res = await processLessonPopup(
-            popupPage,
-            mod.code,
-            lesson,
-            modTargets,
-            addedHoursByStudent,
-            effectiveArgs,
-            logger
-          );
-          totalTicked += res.ticked || 0;
-          totalWouldTick += res.wouldTick || 0;
-          totalUncheckedLate += res.uncheckedLate || 0;
-          totalWouldUncheckLate += res.wouldUncheckLate || 0;
-          if (Array.isArray(res.matchedStudents)) {
-            for (const st of res.matchedStudents) {
-              if (!allMatchedStudents.has(st.studentNo)) {
-                allMatchedStudents.set(st.studentNo, st);
+          if (args.backupOnly) {
+            await popupPage.waitForLoadState('domcontentloaded');
+            await waitUntilCondition(
+              popupPage,
+              () => Boolean((document.querySelector('#AttendList1') || document.querySelector('#AttendList2')) && document.querySelector('#Button3')),
+              null,
+              `attendance sheet for backup (${lesson.label})`,
+              20000
+            );
+            const snap = await exportPopupBackup(popupPage, backupRunDir, lessonIdx, mod.code, lesson, logger);
+            backupEntries.push(snap);
+          } else {
+            const backupInfo = backupRunDir ? { dir: backupRunDir, lessonIdx, entries: backupEntries } : null;
+            const res = await processLessonPopup(
+              popupPage,
+              mod.code,
+              lesson,
+              modTargets,
+              addedHoursByStudent,
+              backupInfo,
+              effectiveArgs,
+              logger
+            );
+            totalTicked += res.ticked || 0;
+            totalWouldTick += res.wouldTick || 0;
+            totalUncheckedLate += res.uncheckedLate || 0;
+            totalWouldUncheckLate += res.wouldUncheckLate || 0;
+            if (Array.isArray(res.matchedStudents)) {
+              for (const st of res.matchedStudents) {
+                if (!allMatchedStudents.has(st.studentNo)) {
+                  allMatchedStudents.set(st.studentNo, st);
+                }
               }
             }
-          }
-          for (const item of res.plannedTicks || []) {
-            if (!studentPlanMap.has(item.student.studentNo)) {
-              studentPlanMap.set(item.student.studentNo, {
-                student: item.student,
-                ticks: [],
-                uncheckLates: [],
-                addedHours: 0,
-              });
+            for (const item of res.plannedTicks || []) {
+              if (!studentPlanMap.has(item.student.studentNo)) {
+                studentPlanMap.set(item.student.studentNo, {
+                  student: item.student,
+                  ticks: [],
+                  uncheckLates: [],
+                  addedHours: 0,
+                });
+              }
+              const entry = studentPlanMap.get(item.student.studentNo);
+              entry.ticks.push(`${item.lessonLabel} (${item.durationHours}h)`);
+              entry.addedHours += item.durationHours;
             }
-            const entry = studentPlanMap.get(item.student.studentNo);
-            entry.ticks.push(`${item.lessonLabel} (${item.durationHours}h)`);
-            entry.addedHours += item.durationHours;
-          }
-          for (const item of res.plannedUncheckLates || []) {
-            if (!studentPlanMap.has(item.student.studentNo)) {
-              studentPlanMap.set(item.student.studentNo, {
-                student: item.student,
-                ticks: [],
-                uncheckLates: [],
-                addedHours: 0,
-              });
+            for (const item of res.plannedUncheckLates || []) {
+              if (!studentPlanMap.has(item.student.studentNo)) {
+                studentPlanMap.set(item.student.studentNo, {
+                  student: item.student,
+                  ticks: [],
+                  uncheckLates: [],
+                  addedHours: 0,
+                });
+              }
+              studentPlanMap.get(item.student.studentNo).uncheckLates.push(item.lessonLabel);
             }
-            studentPlanMap.get(item.student.studentNo).uncheckLates.push(item.lessonLabel);
+            if (res.saved) totalSaved++;
           }
-          if (res.saved) totalSaved++;
         } finally {
           await popupPage.close().catch(() => {});
         }
 
         await waitForPageReady(page, 600);
       }
+    }
+
+    if (backupRunDir && backupEntries.length > 0) {
+      fs.mkdirSync(backupRunDir, { recursive: true });
+      const manifestPath = path.join(backupRunDir, 'manifest.json');
+      fs.writeFileSync(
+        manifestPath,
+        JSON.stringify(
+          {
+            createdAt: new Date().toISOString(),
+            modules: targetModules.map((m) => m.code),
+            lessons: backupEntries,
+          },
+          null,
+          2
+        ),
+        'utf8'
+      );
+      logger.log(`\nBackup saved (${backupEntries.length} lesson(s)): ${backupRunDir}`);
+      logger.log(`To rollback later: node scripts/take-attendance.js --rollback "${path.relative(workDir, backupRunDir)}" --apply`);
     }
 
     if (studentPlanMap.size > 0) {

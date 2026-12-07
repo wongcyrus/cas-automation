@@ -85,8 +85,15 @@ node "scripts/take-attendance.js" --list-lessons --module ITE4116M
 # Preview taking attendance for a specific module (opens popups for matching dates, no Save)
 node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --scope overall --dry-run
 
-# Apply only after user confirms the preview
+# Apply only after user confirms the preview (auto-backs up each modified lesson first)
 node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --scope overall --apply
+
+# Backup all lessons of a module without modifying anything (#Button3 .xls + manifest.json)
+node "scripts/take-attendance.js" --module ITE4116M --backup-only
+
+# Rollback from a backup folder (dry-run preview first, then --apply to restore)
+node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --dry-run
+node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --apply
 ```
 
 - Automatically clicks **Show all** for both Modules and Lessons, skips future-dated lessons (`skipFutureLessons: true` by default), and handles both `#AttendList1` and `#AttendList2`.
