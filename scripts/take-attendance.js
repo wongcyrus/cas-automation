@@ -919,8 +919,12 @@ async function main() {
           st.contactHours > 0
             ? ` -> Projected: ${(((st.attendedHours + entry.addedHours) / st.contactHours) * 100).toFixed(1)}%`
             : '';
+        const shortfall =
+          targetPct > 0 && Number.isFinite(st.neededHours) && entry.addedHours + 0.001 < st.neededHours
+            ? ` [SHORTFALL: ${(st.neededHours - entry.addedHours).toFixed(1)}h short of ${targetPct}% — co-taught or insufficient unticked lessons]`
+            : '';
         logger.log(
-          `  - ${st.studentNo} | ${st.name} (${st.className}) | Current: ${curPct}${hoursInfo}${needInfo} | Add: +${entry.addedHours.toFixed(1)}h (${entry.ticks.length} lesson(s))${projPct}`
+          `  - ${st.studentNo} | ${st.name} (${st.className}) | Current: ${curPct}${hoursInfo}${needInfo} | Add: +${entry.addedHours.toFixed(1)}h (${entry.ticks.length} lesson(s))${projPct}${shortfall}`
         );
         if (entry.ticks.length > 0) {
           logger.log(`      Tick Present: ${entry.ticks.join(', ')}`);

@@ -24,3 +24,5 @@
 7. **1-Day Report Refresh Delay:**
    - CAS R2 (`Report on Class`) and the `summary.aspx` `Present` column (`10/19`) lag behind live `timeattend.aspx` saves (the R2 report footer states `The student attendance record is updated as at <previous day>`).
    - Wait until the next day's CAS refresh before re-exporting R2 to see newly saved attendance reflected in the Excel percentages.
+8. **Co-Teaching Modules:**
+   - On `summary.aspx`, a lecturer only sees the lessons/activities assigned to their own CNA account. For co-taught modules, one teacher cannot mark attendance for the co-teacher's sessions, so `take-attendance.js` flags `[SHORTFALL: ...]` if a student still cannot reach `targetPct` with this teacher's available lessons.
