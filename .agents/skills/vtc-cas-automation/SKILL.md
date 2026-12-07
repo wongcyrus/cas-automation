@@ -94,9 +94,9 @@ node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --sco
 # Backup all lessons of a module without modifying anything (#Button3 .xls + manifest.json)
 node "scripts/take-attendance.js" --module ITE4116M --backup-only
 
-# Rollback from a backup folder (dry-run preview first, then --apply to restore)
-node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --dry-run
-node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --apply
+# Rollback from a backup folder (dry-run preview first, then --apply to restore; supports --from / --to / --modules filters)
+node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --from YYYY-MM-DD --to YYYY-MM-DD --dry-run
+node "scripts/take-attendance.js" --rollback "./exports/attendance-backups/<backup-folder>" --from YYYY-MM-DD --to YYYY-MM-DD --apply
 ```
 
 - Automatically clicks **Show all** for both Modules and Lessons, skips future-dated lessons (`skipFutureLessons: true` by default), and handles both `#AttendList1` and `#AttendList2`.
