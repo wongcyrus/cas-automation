@@ -535,6 +535,7 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
       return { ticked: 0, wouldTick: 0, uncheckedLate: 0, wouldUncheckLate: 0, alreadyChecked: alreadyCheckedCount, saved: false };
     }
 
+    const plannedTicks = [];
     for (const { row, student, remainingNeeded } of matchedToTick) {
       const pctStr =
         args.scope === 'overall' || student.moduleRatio === undefined
@@ -549,8 +550,10 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
         await popupPage.waitForTimeout(150);
       }
       addedHoursByStudent.set(student.studentNo, (addedHoursByStudent.get(student.studentNo) || 0) + lesson.durationHours);
+      plannedTicks.push({ student, lessonLabel: lesson.label, durationHours: lesson.durationHours, cbId: row.cbId });
     }
 
+    const plannedUncheckLates = [];
     for (const { row, student } of matchedToUncheckLate) {
       if (!args.apply) {
         logger.log(`  [DRY-RUN] Would uncheck Late for ${student.studentNo} (${student.name}) -> #${row.lateCbId}`);
@@ -559,10 +562,11 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
         await popupPage.locator(`#${row.lateCbId}`).uncheck();
         await popupPage.waitForTimeout(150);
       }
+      plannedUncheckLates.push({ student, lessonLabel: lesson.label, lateCbId: row.lateCbId });
     }
 
     const matchedStudentsSummary = new Map();
-    for (const { row, student } of [...matchedToTick, ...matchedToUncheckLate]) {
+    for (const { student } of [...matchedToTick, ...matchedToUncheckLate]) {
       if (!matchedStudentsSummary.has(student.studentNo)) {
         matchedStudentsSummary.set(student.studentNo, student);
       }
@@ -576,6 +580,8 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
         wouldUncheckLate: matchedToUncheckLate.length,
         alreadyChecked: alreadyCheckedCount,
         matchedStudents: Array.from(matchedStudentsSummary.values()),
+        plannedTicks,
+        plannedUncheckLates,
         saved: false,
       };
     }
@@ -593,6 +599,8 @@ async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsM
       wouldUncheckLate: matchedToUncheckLate.length,
       alreadyChecked: alreadyCheckedCount,
       matchedStudents: Array.from(matchedStudentsSummary.values()),
+      plannedTicks,
+      plannedUncheckLates,
       saved: true,
     };
   } finally {
@@ -742,6 +750,7 @@ async function main() {
     let totalUncheckedLate = 0;
     let totalWouldUncheckLate = 0;
     const allMatchedStudents = new Map();
+    const studentPlanMap = new Map(); // studentNo -> { student, ticks: [], uncheckLates: [], addedHours: 0 }
 
     for (const mod of targetModules) {
       logger.log(`\n============================================================`);
@@ -860,6 +869,30 @@ async function main() {
               }
             }
           }
+          for (const item of res.plannedTicks || []) {
+            if (!studentPlanMap.has(item.student.studentNo)) {
+              studentPlanMap.set(item.student.studentNo, {
+                student: item.student,
+                ticks: [],
+                uncheckLates: [],
+                addedHours: 0,
+              });
+            }
+            const entry = studentPlanMap.get(item.student.studentNo);
+            entry.ticks.push(`${item.lessonLabel} (${item.durationHours}h)`);
+            entry.addedHours += item.durationHours;
+          }
+          for (const item of res.plannedUncheckLates || []) {
+            if (!studentPlanMap.has(item.student.studentNo)) {
+              studentPlanMap.set(item.student.studentNo, {
+                student: item.student,
+                ticks: [],
+                uncheckLates: [],
+                addedHours: 0,
+              });
+            }
+            studentPlanMap.get(item.student.studentNo).uncheckLates.push(item.lessonLabel);
+          }
           if (res.saved) totalSaved++;
         } finally {
           await popupPage.close().catch(() => {});
@@ -869,13 +902,32 @@ async function main() {
       }
     }
 
-    if (allMatchedStudents.size > 0) {
-      logger.log(`\nMatched <${thresholdPct}% students from exported reports (${allMatchedStudents.size} unique):`);
-      for (const st of Array.from(allMatchedStudents.values()).sort((a, b) => a.studentNo.localeCompare(b.studentNo))) {
-        const overallPct = st.weightedAvg !== null ? `${(st.weightedAvg * 100).toFixed(1)}%` : 'N/A';
-        const modPct = st.moduleRatio !== undefined ? `, module=${(st.moduleRatio * 100).toFixed(1)}%` : '';
-        const needStr = Number.isFinite(st.neededHours) ? `, needed=${st.neededHours.toFixed(1)}h for ${targetPct}%` : '';
-        logger.log(`  - ${st.studentNo} | ${st.name} (${st.className}) | overall=${overallPct}${modPct}${needStr}`);
+    if (studentPlanMap.size > 0) {
+      logger.log(`\nPer-student update plan (${studentPlanMap.size} student(s), target=${targetPct > 0 ? `${targetPct}%` : 'unlimited'}):`);
+      for (const entry of Array.from(studentPlanMap.values()).sort((a, b) => a.student.studentNo.localeCompare(b.student.studentNo))) {
+        const st = entry.student;
+        const curPct =
+          scope === 'overall' || st.moduleRatio === undefined
+            ? st.weightedAvg !== null
+              ? `${(st.weightedAvg * 100).toFixed(1)}%`
+              : 'N/A'
+            : `${(st.moduleRatio * 100).toFixed(1)}%`;
+        const hoursInfo =
+          st.contactHours > 0 ? ` (${st.attendedHours.toFixed(1)}h/${st.contactHours.toFixed(1)}h)` : '';
+        const needInfo = Number.isFinite(st.neededHours) ? ` | Need: ${st.neededHours.toFixed(1)}h` : '';
+        const projPct =
+          st.contactHours > 0
+            ? ` -> Projected: ${(((st.attendedHours + entry.addedHours) / st.contactHours) * 100).toFixed(1)}%`
+            : '';
+        logger.log(
+          `  - ${st.studentNo} | ${st.name} (${st.className}) | Current: ${curPct}${hoursInfo}${needInfo} | Add: +${entry.addedHours.toFixed(1)}h (${entry.ticks.length} lesson(s))${projPct}`
+        );
+        if (entry.ticks.length > 0) {
+          logger.log(`      Tick Present: ${entry.ticks.join(', ')}`);
+        }
+        if (entry.uncheckLates.length > 0) {
+          logger.log(`      Uncheck Late: ${entry.uncheckLates.join(', ')}`);
+        }
       }
     }
 
