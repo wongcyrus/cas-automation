@@ -30,9 +30,28 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
 
 ---
 
-## Workflows
+## Workflows (Pick Only What the User Asked For)
 
-### 1. Check Live Chrome Session (Preflight for Browser Scripts)
+- **Analysis / Summary only** (e.g., *"run attendance analysis"*, *"show summary"*): Skip Chrome/CDP checks completely and go straight to **Workflow 1 (Offline Analysis)** if `.xlsx` files exist under `exports/attendance-report/`. Only run an export if the user asks for *fresh/latest* CAS data or no `.xlsx` files exist yet.
+- **Browser workflows** (*Export* or *Take Attendance*): Require a live Chrome CDP session (**Preflight** below).
+
+---
+
+### 1. Analyze Exported Attendance (Offline — No Browser / Login Needed)
+
+Run [analyze-attendance-report.js](../../../scripts/analyze-attendance-report.js) directly:
+
+```powershell
+node "scripts/analyze-attendance-report.js" --json
+```
+
+- Parses CAS's `=minutes/60/hours` formulas directly via [cas-excel-parser.js](../../../lib/cas-excel-parser.js).
+- Writes formatted workbooks (`Overview`, `At-Risk (<70%)`, `Year 1`, `Year 2`, `Year 3`...) to `<WORK_DIR>/exports/attendance-analysis/`.
+- Read the `--json` output and present the Year/Course summary (and links to the generated `.xlsx` files) to the user.
+
+---
+
+### Browser Preflight (Only for Workflows 2 & 3 Below)
 
 ```powershell
 Invoke-RestMethod -Uri 'http://127.0.0.1:19222/json/version' -TimeoutSec 2
@@ -42,7 +61,7 @@ If unavailable, check `http://[::1]:9222/json/version`. If neither responds, ask
 
 ### 2. Export Attendance Reports (R2: Report on Class — Class Tutor)
 
-Run [export-attendance-report.js](../../../scripts/export-attendance-report.js):
+Run [export-attendance-report.js](../../../scripts/export-attendance-report.js) (after Browser Preflight):
 
 ```powershell
 node "scripts/export-attendance-report.js" --campus HKIIT --course IT114115,IT314115 --semester S1 --years 0
@@ -51,20 +70,9 @@ node "scripts/export-attendance-report.js" --campus HKIIT --course IT114115,IT31
 - Outputs Windows-safe `.xlsx` files (replaces `:` with `_`) to `<WORK_DIR>/exports/attendance-report/<Campus>/<Course>/<Semester>/`.
 - To discover available Campus & Course names/codes, pass `--list`.
 
-### 3. Analyze Exported Attendance (Year 1, Year 2, Year 3+ Excel)
+### 3. Take Attendance (`summary.aspx`)
 
-Run [analyze-attendance-report.js](../../../scripts/analyze-attendance-report.js) (100% offline, no browser needed):
-
-```powershell
-node "scripts/analyze-attendance-report.js" --json
-```
-
-- Parses CAS's `=minutes/60/hours` formulas directly via [cas-excel-parser.js](../../../lib/cas-excel-parser.js).
-- Writes formatted workbooks (`Overview`, `At-Risk (<70%)`, `Year 1`, `Year 2`, `Year 3`...) to `<WORK_DIR>/exports/attendance-analysis/`.
-
-### 4. Take Attendance (`summary.aspx`)
-
-Run [take-attendance.js](../../../scripts/take-attendance.js) — **dry-run first**:
+Run [take-attendance.js](../../../scripts/take-attendance.js) (after Browser Preflight) — **dry-run first**:
 
 ```powershell
 # Step 1: Preview (no Save)
