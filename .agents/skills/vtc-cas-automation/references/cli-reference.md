@@ -45,6 +45,9 @@ All scripts accept `--work-dir <path>` (or `CAS_WORK_DIR` env var) to specify wh
 | `--mode` | | `below-threshold` (default) or `select-all` | `--mode select-all` |
 | `--scope` | | `<threshold%` source: `module`, `overall`, or `either` | `--scope overall` |
 | `--threshold` | `-t` | Threshold percentage (default `70`) | `--threshold 70` |
+| `--target-pct` | | Auto-stop ticking each student once they reach this % (default `70`; `0` = no cap) | `--target-pct 70` |
+| `--students` | | Only include these Student IDs (comma-separated) | `--students 200123456` |
+| `--exclude` | | Exclude these Student IDs (comma-separated) | `--exclude 200654321` |
 | `--uncheck-late` | | Uncheck `DG_Late` for matched/selected students | `--uncheck-late` |
 | `--keep-late` | | Keep `DG_Late` unchanged (overrides config) | `--keep-late` |
 | `--from` | | Include lessons on/after `YYYY-MM-DD` or `today` | `--from 2026-12-01` |

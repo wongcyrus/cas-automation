@@ -90,7 +90,8 @@ node "scripts/take-attendance.js" --module ITE4116M --mode below-threshold --sco
 ```
 
 - Automatically clicks **Show all** for both Modules and Lessons, skips future-dated lessons (`skipFutureLessons: true` by default), and handles both `#AttendList1` and `#AttendList2`.
-- Supports `--mode select-all`, `--uncheck-late`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, and `--config <file>`.
+- In `below-threshold` mode, automatically stops ticking each student individually once their added lesson hours reach `targetPct` (default `70%`: `(targetPct/100 * contactHours) - attendedHours`), so students closer to `70%` get fewer classes than students further below.
+- Supports `--target-pct`, `--students`, `--exclude`, `--mode select-all`, `--uncheck-late`, `--from YYYY-MM-DD`, `--to YYYY-MM-DD`, and `--config <file>`.
 
 ### 4. Encrypt / Decrypt PII in Excel Reports (Offline — Password Required)
 

@@ -24,6 +24,9 @@ function parseCliArgs(argv) {
     mode: null,
     scope: null,
     thresholdPct: null,
+    targetPct: null,
+    students: null,
+    excludeStudents: null,
     uncheckLate: null,
     dateFrom: null,
     dateTo: null,
@@ -70,6 +73,25 @@ function parseCliArgs(argv) {
         throw new Error(`Invalid --threshold "${next}". Must be between 1 and 100.`);
       }
       args.thresholdPct = val;
+    } else if (token === '--target-pct' && next) {
+      i++;
+      const val = parseFloat(next);
+      if (!Number.isFinite(val) || val < 0 || val > 100) {
+        throw new Error(`Invalid --target-pct "${next}". Must be between 0 and 100 (0 = no cap).`);
+      }
+      args.targetPct = val;
+    } else if (token === '--students' && next) {
+      i++;
+      args.students = next
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+    } else if (token === '--exclude' && next) {
+      i++;
+      args.excludeStudents = next
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
     } else if ((token === '--from' || token === '--date-from') && next) {
       i++;
       args.dateFrom = next.trim();
@@ -114,6 +136,9 @@ Options:
       --mode <mode>         "below-threshold" (default, ticks <threshold% students) or "select-all"
       --scope <scope>       Which <threshold% rule to use: "module" (default), "overall", or "either"
   -t, --threshold <pct>     Attendance threshold % (default: 70)
+      --target-pct <pct>    Auto-stop ticking each student once they reach this % (default: 70; 0 = no cap)
+      --students <list>     Only include these Student IDs (comma-separated)
+      --exclude <list>      Exclude these Student IDs (comma-separated)
   -i, --input <dir>         Exported attendance Excel folder (default: ./exports/attendance-report)
       --from <YYYY-MM-DD>   Only process lessons on/after this date (also accepts "today")
       --to <YYYY-MM-DD>     Only process lessons on/before this date (also accepts "today")
@@ -245,7 +270,7 @@ function studentMatchesRow(student, row) {
   return false;
 }
 
-async function loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger) {
+async function loadLowAttendanceIndex(inputDir, thresholdPct, targetPct, scope, includeIds, excludeIds, logger) {
   const files = walkXlsxFiles(inputDir);
   if (files.length === 0) {
     throw new Error(
@@ -254,6 +279,9 @@ async function loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger) {
   }
 
   const thresholdRatio = thresholdPct / 100;
+  const targetRatio = targetPct > 0 ? targetPct / 100 : 0;
+  const includeSet = includeIds && includeIds.length > 0 ? new Set(includeIds) : null;
+  const excludeSet = excludeIds && excludeIds.length > 0 ? new Set(excludeIds) : null;
   const byModule = new Map(); // moduleCode -> Map<studentNo, studentSummary>
   const allActive = new Map(); // studentNo -> studentSummary
   const allActiveLow = new Map(); // studentNo -> studentSummary (overall weightedAvg < threshold)
@@ -262,6 +290,8 @@ async function loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger) {
     const parsed = await parseCasAttendanceWorkbook(filePath, thresholdRatio);
     for (const s of parsed.students) {
       if (!s.isActive) continue;
+      if (includeSet && !includeSet.has(s.studentNo)) continue;
+      if (excludeSet && excludeSet.has(s.studentNo)) continue;
 
       if (!allActive.has(s.studentNo)) {
         allActive.set(s.studentNo, {
@@ -270,17 +300,26 @@ async function loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger) {
           chineseName: s.chineseName,
           className: s.className,
           weightedAvg: s.weightedAvg,
+          totalAttendedHours: s.totalAttendedHours,
+          totalContactHours: s.totalContactHours,
         });
       }
 
       const overallLow = s.weightedAvg !== null && s.weightedAvg < thresholdRatio;
       if (overallLow && !allActiveLow.has(s.studentNo)) {
+        const neededOverall =
+          targetRatio > 0 && s.totalContactHours > 0
+            ? Math.max(0, targetRatio * s.totalContactHours - s.totalAttendedHours)
+            : Infinity;
         allActiveLow.set(s.studentNo, {
           studentNo: s.studentNo,
           name: s.name,
           chineseName: s.chineseName,
           className: s.className,
           weightedAvg: s.weightedAvg,
+          attendedHours: s.totalAttendedHours,
+          contactHours: s.totalContactHours,
+          neededHours: neededOverall,
         });
       }
 
@@ -295,6 +334,11 @@ async function loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger) {
 
         if (!include) continue;
 
+        const baseAttended = scope === 'overall' ? s.totalAttendedHours : cell.attendedHours;
+        const baseContact = scope === 'overall' ? s.totalContactHours : cell.contactHours;
+        const neededHours =
+          targetRatio > 0 && baseContact > 0 ? Math.max(0, targetRatio * baseContact - baseAttended) : Infinity;
+
         const key = modCode.toUpperCase();
         if (!byModule.has(key)) byModule.set(key, new Map());
         byModule.get(key).set(s.studentNo, {
@@ -304,18 +348,24 @@ async function loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger) {
           className: s.className,
           moduleRatio: cell.ratio,
           weightedAvg: s.weightedAvg,
+          attendedHours: baseAttended,
+          contactHours: baseContact,
+          neededHours,
         });
       }
     }
   }
 
   logger.log(
-    `Loaded attendance data from ${files.length} Excel file(s) (${allActive.size} active students, scope="${scope}", threshold=<${thresholdPct}%).`
+    `Loaded attendance data from ${files.length} Excel file(s) (${allActive.size} active students, scope="${scope}", threshold=<${thresholdPct}%, target=${
+      targetPct > 0 ? `${targetPct}%` : 'unlimited'
+    }).`
   );
   return { byModule, allActive, allActiveLow };
 }
 
-async function processLessonPopup(popupPage, moduleCode, lessonLabel, targetStudentsMap, args, logger) {
+async function processLessonPopup(popupPage, moduleCode, lesson, targetStudentsMap, addedHoursByStudent, args, logger) {
+  const lessonLabel = `${lesson.label} (${lesson.durationHours}h)`;
   await popupPage.waitForLoadState('domcontentloaded');
   await waitUntilCondition(
     popupPage,
@@ -462,7 +512,13 @@ async function processLessonPopup(popupPage, moduleCode, lessonLabel, targetStud
       } else if (row.checked) {
         alreadyCheckedCount++;
       } else {
-        matchedToTick.push({ row, student: matchedStudent });
+        const alreadyAdded = addedHoursByStudent.get(matchedStudent.studentNo) || 0;
+        const remainingNeeded = matchedStudent.neededHours - alreadyAdded;
+        if (args.targetPct > 0 && remainingNeeded <= 0) {
+          // Student already reached targetPct from earlier lessons in this run
+        } else {
+          matchedToTick.push({ row, student: matchedStudent, remainingNeeded });
+        }
       }
 
       if (args.uncheckLate && row.lateCbId && row.lateChecked && !row.lateDisabled) {
@@ -479,18 +535,20 @@ async function processLessonPopup(popupPage, moduleCode, lessonLabel, targetStud
       return { ticked: 0, wouldTick: 0, uncheckedLate: 0, wouldUncheckLate: 0, alreadyChecked: alreadyCheckedCount, saved: false };
     }
 
-    for (const { row, student } of matchedToTick) {
+    for (const { row, student, remainingNeeded } of matchedToTick) {
       const pctStr =
         args.scope === 'overall' || student.moduleRatio === undefined
           ? `overall=${student.weightedAvg !== null ? (student.weightedAvg * 100).toFixed(1) + '%' : 'N/A'}`
           : `${moduleCode}=${(student.moduleRatio * 100).toFixed(1)}%`;
+      const needStr = Number.isFinite(remainingNeeded) ? `, need=${remainingNeeded.toFixed(1)}h, +${lesson.durationHours}h` : '';
       if (!args.apply) {
-        logger.log(`  [DRY-RUN] Would tick ${student.studentNo} (${student.name}, ${student.className}, ${pctStr}) -> #${row.cbId}`);
+        logger.log(`  [DRY-RUN] Would tick ${student.studentNo} (${student.name}, ${student.className}, ${pctStr}${needStr}) -> #${row.cbId}`);
       } else {
-        logger.log(`  Ticking ${student.studentNo} (${student.name}, ${student.className}, ${pctStr}) -> #${row.cbId}`);
+        logger.log(`  Ticking ${student.studentNo} (${student.name}, ${student.className}, ${pctStr}${needStr}) -> #${row.cbId}`);
         await popupPage.locator(`#${row.cbId}`).check();
         await popupPage.waitForTimeout(150);
       }
+      addedHoursByStudent.set(student.studentNo, (addedHoursByStudent.get(student.studentNo) || 0) + lesson.durationHours);
     }
 
     for (const { row, student } of matchedToUncheckLate) {
@@ -571,6 +629,10 @@ async function main() {
   const mode = args.mode || takeCfg.mode || 'below-threshold';
   const scope = args.scope || takeCfg.scope || 'module';
   const thresholdPct = args.thresholdPct ?? takeCfg.thresholdPct ?? 70;
+  const targetPct = args.targetPct ?? takeCfg.targetPct ?? 70;
+  const includeStudents = args.students || (Array.isArray(takeCfg.students) ? takeCfg.students.map(String) : null);
+  const excludeStudents =
+    args.excludeStudents || (Array.isArray(takeCfg.excludeStudents) ? takeCfg.excludeStudents.map(String) : null);
   const uncheckLate = args.uncheckLate ?? Boolean(takeCfg.uncheckLate);
   const skipFutureLessons = args.skipFutureLessons ?? (takeCfg.skipFutureLessons !== false);
   const applyChanges = args.apply ?? Boolean(takeCfg.apply);
@@ -585,21 +647,29 @@ async function main() {
   const moduleFilters = args.modules || configuredModules;
   const summaryUrl = new URL(takeCfg.summaryPath || 'summary.aspx', config.casUrl).toString();
 
-  const effectiveArgs = { ...args, apply: applyChanges, mode, scope, thresholdPct, uncheckLate, inputDir, dateFrom, dateTo };
+  const effectiveArgs = { ...args, apply: applyChanges, mode, scope, thresholdPct, targetPct, uncheckLate, inputDir, dateFrom, dateTo };
   const logger = createLogger(config.logFile, 'CAS Take Attendance');
   const dateRangeLabel = `${dateFrom || '*'} .. ${
     skipFutureLessons ? (dateTo && dateTo < getTodayYmd() ? dateTo : `${getTodayYmd()} (no future)`) : dateTo || '*'
   }`;
   logger.log(`Config: ${takeCfgPath && fs.existsSync(takeCfgPath) ? path.basename(takeCfgPath) : 'config.yaml (fallback)'}`);
   logger.log(
-    `Mode: ${mode} | Scope: ${scope} | Threshold: <${thresholdPct}% | Uncheck Late: ${uncheckLate} | Dates: ${dateRangeLabel} | Apply: ${
+    `Mode: ${mode} | Scope: ${scope} | Threshold: <${thresholdPct}% | Target: ${targetPct > 0 ? `${targetPct}%` : 'unlimited'} | Uncheck Late: ${uncheckLate} | Dates: ${dateRangeLabel} | Apply: ${
       applyChanges ? 'YES (LIVE SAVE)' : 'NO (DRY-RUN)'
     }`
   );
 
   let attendanceIndex = { byModule: new Map(), allActive: new Map() };
   if (!args.listOptions && !args.listLessons && mode === 'below-threshold') {
-    attendanceIndex = await loadLowAttendanceIndex(inputDir, thresholdPct, scope, logger);
+    attendanceIndex = await loadLowAttendanceIndex(
+      inputDir,
+      thresholdPct,
+      targetPct,
+      scope,
+      includeStudents,
+      excludeStudents,
+      logger
+    );
   }
 
   const session = await openCasSession(config, logger);
@@ -716,11 +786,15 @@ async function main() {
             if (!a) return null;
             const status = tr.querySelector('a[id$="_Label11"]')?.textContent?.trim() || '';
             const activity = tr.querySelector('a[id$="_Label16"]')?.textContent?.trim() || '';
+            const durText = tr.querySelector('a[id$="_LinkButton1"]')?.textContent?.trim() || tr.innerText || '';
+            const durMatch = durText.match(/\(([0-9.]+)\s*hr/i);
+            const durationHours = durMatch ? parseFloat(durMatch[1]) : 2;
             return {
               id: a.id,
               label: (a.textContent || '').trim(),
               status,
               activity,
+              durationHours,
             };
           })
           .filter(Boolean);
@@ -744,9 +818,21 @@ async function main() {
         `Found ${lessonLinks.length} lesson row(s); ${filteredLessons.length} match date filter (${dateRangeLabel}); processing ${lessonsToProcess.length}...`
       );
 
+      const addedHoursByStudent = new Map();
+
       for (const lesson of lessonsToProcess) {
+        if (mode === 'below-threshold' && targetPct > 0 && !uncheckLate && modTargets) {
+          const anyoneStillNeeds = Array.from(modTargets.values()).some(
+            (st) => st.neededHours - (addedHoursByStudent.get(st.studentNo) || 0) > 0
+          );
+          if (!anyoneStillNeeds) {
+            logger.log(`All matched students for ${mod.code} have reached target ${targetPct}%; stopping early.`);
+            break;
+          }
+        }
+
         totalLessonsVisited++;
-        logger.log(`\n-> Opening lesson: ${mod.code} | ${lesson.label}`);
+        logger.log(`\n-> Opening lesson: ${mod.code} | ${lesson.label} (${lesson.durationHours}h)`);
 
         const [popupPage] = await Promise.all([
           context.waitForEvent('page', { timeout: 20000 }),
@@ -754,7 +840,15 @@ async function main() {
         ]);
 
         try {
-          const res = await processLessonPopup(popupPage, mod.code, lesson.label, modTargets, effectiveArgs, logger);
+          const res = await processLessonPopup(
+            popupPage,
+            mod.code,
+            lesson,
+            modTargets,
+            addedHoursByStudent,
+            effectiveArgs,
+            logger
+          );
           totalTicked += res.ticked || 0;
           totalWouldTick += res.wouldTick || 0;
           totalUncheckedLate += res.uncheckedLate || 0;
@@ -780,7 +874,8 @@ async function main() {
       for (const st of Array.from(allMatchedStudents.values()).sort((a, b) => a.studentNo.localeCompare(b.studentNo))) {
         const overallPct = st.weightedAvg !== null ? `${(st.weightedAvg * 100).toFixed(1)}%` : 'N/A';
         const modPct = st.moduleRatio !== undefined ? `, module=${(st.moduleRatio * 100).toFixed(1)}%` : '';
-        logger.log(`  - ${st.studentNo} | ${st.name} (${st.className}) | overall=${overallPct}${modPct}`);
+        const needStr = Number.isFinite(st.neededHours) ? `, needed=${st.neededHours.toFixed(1)}h for ${targetPct}%` : '';
+        logger.log(`  - ${st.studentNo} | ${st.name} (${st.className}) | overall=${overallPct}${modPct}${needStr}`);
       }
     }
 
