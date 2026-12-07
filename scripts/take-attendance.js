@@ -603,7 +603,14 @@ async function main() {
     const showAllBtn = page.locator('#ctl00_ContentHolder_lkbMAll');
     if ((await showAllBtn.count()) > 0) {
       await showAllBtn.click();
-      await waitForPageReady(page, 1200);
+      await waitUntilCondition(
+        page,
+        () => document.querySelector('#ctl00_ContentHolder_hidMFilterFlag')?.value === 'm_all',
+        null,
+        'All Modules (hidMFilterFlag=m_all)',
+        20000
+      );
+      await waitForPageReady(page, 500);
     }
 
     const modules = await page.evaluate(() => {
@@ -677,7 +684,14 @@ async function main() {
       if ((await showAllLessonsBtn.count()) > 0) {
         logger.log(`Clicking "Show all" lessons for ${mod.code}...`);
         await showAllLessonsBtn.click();
-        await waitForPageReady(page, 1500);
+        await waitUntilCondition(
+          page,
+          () => document.querySelector('#ctl00_ContentHolder_hidAFilterFlag')?.value === 'm_all',
+          null,
+          `All Activities for ${mod.code} (hidAFilterFlag=m_all)`,
+          20000
+        );
+        await waitForPageReady(page, 500);
       }
 
       const lessonLinks = await page.evaluate(() => {
