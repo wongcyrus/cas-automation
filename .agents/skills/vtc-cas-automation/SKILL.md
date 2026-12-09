@@ -56,6 +56,7 @@ node "scripts/analyze-attendance-report.js" --work-dir "<WORK_DIR>" --json
 
 - If `.xlsx` files already exist under `exports/attendance-report/`, this completes offline in ~1 second—do **not** open Chrome or ask the user to log in.
 - If `exports/attendance-report/` has **no** `.xlsx` files (or the user asks for *fresh/latest* CAS data), run **Workflow 2 (Export)** first, then run **Workflow 1 (Analyze)** and present the summary + links to the generated workbooks.
+- **"Marginal case" definition:** Always evaluate marginal cases at the **module level** (never overall average): "marginal" means a student's individual module attendance is **just below 70%** (e.g., `60.0%–69.9%`). Never include or flag cases `>= 70%`.
 
 ### 2. Export Attendance Reports (R2: Report on Class — Class Tutor)
 
