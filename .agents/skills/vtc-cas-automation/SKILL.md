@@ -27,8 +27,8 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
    - On Windows, Chrome processes launched directly by the agent's `run_command` shell run in a hidden session and are **invisible** to the user.
    - Therefore, before running any browser script (`export-attendance-report.js` or `take-attendance.js`), **always check** if a live CAS Chrome session is already open on CDP (`http://127.0.0.1:19222/json/version` or `http://[::1]:9222/json/version`).
    - **If CDP responds:** Run the browser script directly (`BypassSandbox: true`); it attaches to the user's visible Chrome window and finishes automatically.
-   - **If CDP does NOT respond:** Do **not** launch Chrome from `run_command` (it will be invisible), and **do not** output a clickable `file://` link to `Setup-Login.bat` (clicking a file link in chat opens the batch source code in the editor, which confuses non-technical users). Instead, give plain-language File Explorer steps:
-     *"To sign in to VTC CAS, please open Windows **File Explorer** → go to **`E:\working\CAS Automation`** (or your CAS folder) → **double-click `Setup-Login.bat`** → sign in to the Chrome window that opens (keep it open), then reply here so I can finish everything automatically."*
+   - **If CDP does NOT respond:** Do **not** launch Chrome or `explorer.exe` from `run_command` (both run in a hidden session and will be invisible to the user), and **do not** output a clickable `file://` link to `Setup-Login.bat` (clicking a file link in chat opens the batch source code in the editor, which confuses non-technical users). Instead, give plain-language File Explorer steps:
+     *"To sign in to VTC CAS, please open Windows **File Explorer** → go to **`<WORK_DIR>`** → **double-click `Setup-Login.bat`** → sign in to the Chrome window that opens (keep it open), then reply here so I can finish everything automatically."*
 4. **Prefer CLI parameters over editing YAML:** For one-off runs, pass explicit CLI flags (`--campus`, `--course`, `--semester`, `--module`, `--from`, `--to`, etc.) instead of modifying `config.yaml` or `take-attendance.config.yaml`.
 5. **Confirm broad updates with `--dry-run`, but honor explicit save/apply requests:**
    - If the user asks to update attendance **without** explicitly saying "save" or "apply" (e.g. *"Update ITE4116M attendance"*), always run `take-attendance.js` with `--dry-run` first, show the **source report files used** and the **per-student update plan** (each student's current %, needed hours, exact lesson dates to tick, and projected %), and **ask the user** which students/lessons to apply and whether they want a full `--backup-only` snapshot first.
@@ -48,15 +48,18 @@ Automates `https://cas.vtc.edu.hk/` using local Chrome (Edge fallback) and `play
 
 ### 1. Analyze Attendance & Show Summary
 
-Run [analyze-attendance-report.js](../../../scripts/analyze-attendance-report.js) directly:
+- **Always pull fresh CAS data first:** Whenever the user asks about attendance, at-risk students, or marginal cases, **always run Workflow 2 (Export)** first to pull the latest `.xlsx` reports from CAS, then run **Workflow 1 (Analyze)**—do not rely on stale cached `.xlsx` files unless the user explicitly asks for offline analysis of existing files.
+- Run [analyze-attendance-report.js](../../../scripts/analyze-attendance-report.js) after exporting:
 
 ```powershell
 node "scripts/analyze-attendance-report.js" --work-dir "<WORK_DIR>" --json
 ```
 
-- If `.xlsx` files already exist under `exports/attendance-report/`, this completes offline in ~1 second—do **not** open Chrome or ask the user to log in.
-- If `exports/attendance-report/` has **no** `.xlsx` files (or the user asks for *fresh/latest* CAS data), run **Workflow 2 (Export)** first, then run **Workflow 1 (Analyze)** and present the summary + links to the generated workbooks.
-- **"Marginal case" definition:** Always evaluate marginal cases at the **module level** (never overall average): "marginal" means a student's individual module attendance is **just below 70%** (e.g., `60.0%–69.9%`). Never include or flag cases `>= 70%`.
+- **"Marginal case" definition (strictly module-level):** **Never care about or use overall/weighted average** when checking marginal cases—evaluate **strictly at the individual module level** only. A marginal case is any active student's **individual module** attendance that is just below 70% (`60.0%–69.9%`). Never include or flag cases `>= 70%`, and do not filter, group, or judge by overall average.
+- **Include course name, module name & module lecturer contact:**
+  - `parseCasAttendanceWorkbook` extracts `meta.courseFull` (full course name) and `moduleLecturers` from the `Module Lecturer(s):` footer of each CAS `.xlsx` report (with each teacher's name, role, CNA username, and `<cna>@vtc.edu.hk` email), and `analyze-attendance-report.js` writes them to the **`Module Lecturers`** sheet.
+  - Because R2 `.xlsx` exports only contain module codes (not descriptive module titles), when reporting marginal/at-risk module cases, also look up the full **Module Names** from `#ctl00_ContentHolder_ddlModuleCode` on CAS **R1 (`Module/ Activity Attendance Report`, `display.aspx`)** after selecting `ddlCampus` (each option is `<CODE>-<Module Name>`).
+  - Always include **Course Name**, **Module Code + Module Name**, and **Module Lecturer(s) with `<cna>@vtc.edu.hk` email** when reporting marginal or at-risk module cases.
 
 ### 2. Export Attendance Reports (R2: Report on Class — Class Tutor)
 

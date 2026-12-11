@@ -332,6 +332,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
     'Max Avg %',
     `Overall <${thresholdPct}%`,
     `0–${thresholdPct}%`,
+    `Est. Failure Rate (<${thresholdPct}%)`,
     `${thresholdPct}%–${resolvedUpperBandPct}%`,
     `>=${resolvedUpperBandPct}%`,
     'R16 Issued',
@@ -346,6 +347,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
       .map((r) => (includeCourseCol ? `${r.meta.courseCode} ${r.meta.className}` : r.meta.className))
       .join(', ');
     const st = computeGroupStats(yrStudents, thresholdRatio);
+    const failRate = st.activeCount > 0 ? st.anyModuleBelow / st.activeCount : null;
 
     const row = overview.addRow([
       `Year ${yr}`,
@@ -358,6 +360,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
       st.maxAvg,
       st.belowThresholdOverall,
       st.anyModuleBelow,
+      failRate !== null ? failRate : '-',
       st.midBand,
       st.highBand,
       st.r16Issued,
@@ -378,10 +381,18 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
       row.getCell(10).fill = STYLES.amberFill;
       row.getCell(10).font = STYLES.amberFont;
     }
+    if (failRate !== null) {
+      row.getCell(11).numFmt = '0.0%';
+      if (failRate > 0) {
+        row.getCell(11).fill = STYLES.redFill;
+        row.getCell(11).font = STYLES.redFont;
+      }
+    }
   }
 
   // Whole Total row
   const allStats = computeGroupStats(allStudents, thresholdRatio);
+  const allFailRate = allStats.activeCount > 0 ? allStats.anyModuleBelow / allStats.activeCount : null;
   const totalRow = overview.addRow([
     'ALL YEARS TOTAL',
     `${sortedReports.length} class(es)`,
@@ -393,6 +404,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
     allStats.maxAvg,
     allStats.belowThresholdOverall,
     allStats.anyModuleBelow,
+    allFailRate !== null ? allFailRate : '-',
     allStats.midBand,
     allStats.highBand,
     allStats.r16Issued,
@@ -403,7 +415,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
     cell.fill = STYLES.totalFill;
     cell.font = STYLES.boldFont;
   });
-  for (const cIdx of [6, 7, 8]) {
+  for (const cIdx of [6, 7, 8, 11]) {
     if (typeof totalRow.getCell(cIdx).value === 'number') {
       totalRow.getCell(cIdx).numFmt = '0.0%';
     } else {
@@ -425,6 +437,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
         'Weighted Avg Att%',
         `Overall <${thresholdPct}%`,
         `Any Module <${thresholdPct}%`,
+        `Est. Failure Rate (<${thresholdPct}%)`,
         `>=${resolvedUpperBandPct}%`,
         'R16 Issued',
         'R21 Issued',
@@ -438,6 +451,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
         'Weighted Avg Att%',
         `Overall <${thresholdPct}%`,
         `Any Module <${thresholdPct}%`,
+        `Est. Failure Rate (<${thresholdPct}%)`,
         `>=${resolvedUpperBandPct}%`,
         'R16 Issued',
         'R21 Issued',
@@ -446,6 +460,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
 
   for (const rep of sortedReports) {
     const st = computeGroupStats(rep.students, thresholdRatio);
+    const classFailRate = st.activeCount > 0 ? st.anyModuleBelow / st.activeCount : null;
     const vals = includeCourseCol
       ? [
           `Year ${rep.meta.studyYear}`,
@@ -457,6 +472,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
           st.weightedAvg,
           st.belowThresholdOverall,
           st.anyModuleBelow,
+          classFailRate !== null ? classFailRate : '-',
           st.highBand,
           st.r16Issued,
           st.r21Issued,
@@ -470,17 +486,26 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
           st.weightedAvg,
           st.belowThresholdOverall,
           st.anyModuleBelow,
+          classFailRate !== null ? classFailRate : '-',
           st.highBand,
           st.r16Issued,
           st.r21Issued,
         ];
     const row = overview.addRow(vals);
     const avgCol = includeCourseCol ? 7 : 6;
+    const failCol = includeCourseCol ? 10 : 9;
     const textCols = includeCourseCol ? 3 : 2;
     row.eachCell((cell, colNumber) => {
       styleDataCell(cell, colNumber <= textCols ? 'left' : 'right');
     });
     applyAttendanceColor(row.getCell(avgCol), st.weightedAvg, thresholdRatio, true);
+    if (classFailRate !== null) {
+      row.getCell(failCol).numFmt = '0.0%';
+      if (classFailRate > 0) {
+        row.getCell(failCol).fill = STYLES.redFill;
+        row.getCell(failCol).font = STYLES.redFont;
+      }
+    }
   }
 
   // --- Table 3: Module Performance by Year ---
@@ -495,6 +520,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
     'Module Avg Att%',
     `Students <${thresholdPct}%`,
     `Meeting >=${thresholdPct}% Rate`,
+    `Est. Failure Rate (<${thresholdPct}%)`,
   ];
   styleHeaderRow(overview.addRow(modHeaders));
 
@@ -504,6 +530,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
     for (const ms of modStats) {
       const avg = ms.enrolledActive > 0 ? ms.ratioSum / ms.enrolledActive : null;
       const passRate = ms.enrolledActive > 0 ? (ms.enrolledActive - ms.belowThreshold) / ms.enrolledActive : null;
+      const failRate = ms.enrolledActive > 0 ? ms.belowThreshold / ms.enrolledActive : null;
       const row = overview.addRow([
         `Year ${yr}`,
         ms.code,
@@ -513,6 +540,7 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
         avg,
         ms.belowThreshold,
         passRate,
+        failRate,
       ]);
       row.eachCell((cell, colNumber) => {
         styleDataCell(cell, colNumber <= 2 ? 'left' : 'right');
@@ -523,6 +551,16 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
         row.getCell(8).numFmt = '0.0%';
       } else {
         row.getCell(8).value = '-';
+      }
+      if (failRate !== null) {
+        row.getCell(9).value = failRate;
+        row.getCell(9).numFmt = '0.0%';
+        if (failRate > 0) {
+          row.getCell(9).fill = STYLES.redFill;
+          row.getCell(9).font = STYLES.redFont;
+        }
+      } else {
+        row.getCell(9).value = '-';
       }
       if (ms.belowThreshold > 0) {
         row.getCell(7).fill = STYLES.redFill;
@@ -769,6 +807,49 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
     autoFitColumns(ws, 10, 32);
   }
 
+  // =========================================================================
+  // Sheet: Module Lecturers (Course, Class, Module, Teacher, CNA, Email)
+  // =========================================================================
+  const lecturerRows = [];
+  for (const r of sortedReports) {
+    const courseLabel = r.meta.courseFull || r.meta.courseCode || '';
+    const classLabel = r.meta.className || '';
+    const lecMap = r.moduleLecturers || {};
+    for (const modCode of Object.keys(lecMap).sort()) {
+      const modLec = lecMap[modCode];
+      for (const roleObj of modLec.roles || []) {
+        for (const lec of roleObj.lecturers || []) {
+          lecturerRows.push([
+            courseLabel,
+            classLabel,
+            modCode,
+            roleObj.role || '',
+            lec.name || '',
+            lec.cna || '',
+            lec.email || '',
+          ]);
+        }
+      }
+    }
+  }
+
+  if (lecturerRows.length > 0) {
+    const lecSheet = wb.addWorksheet('Module Lecturers', {
+      views: [{ state: 'frozen', ySplit: 1 }],
+    });
+    const lecHeaders = ['Course', 'Class', 'Module', 'Teaching Type', 'Lecturer Name', 'CNA Username', 'Email'];
+    styleHeaderRow(lecSheet.addRow(lecHeaders));
+    for (const vals of lecturerRows) {
+      const row = lecSheet.addRow(vals);
+      row.eachCell((cell) => styleDataCell(cell, 'left'));
+    }
+    lecSheet.autoFilter = {
+      from: { row: 1, column: 1 },
+      to: { row: 1, column: lecHeaders.length },
+    };
+    autoFitColumns(lecSheet, 12, 48);
+  }
+
   fs.mkdirSync(path.dirname(outputPath), { recursive: true });
   await wb.xlsx.writeFile(outputPath);
 
@@ -780,6 +861,8 @@ async function buildAnalysisWorkbook({ title, subtitle, reports, thresholdPct, u
     activeStudents: allStats.activeCount,
     weightedAvg: allStats.weightedAvg,
     atRiskCount: atRiskStudents.length,
+    anyModuleBelowCount: allStats.anyModuleBelow,
+    estFailureRate: allFailRate,
   };
 }
 
